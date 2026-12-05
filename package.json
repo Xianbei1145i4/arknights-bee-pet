@@ -1,0 +1,31 @@
+{
+  "name": "arknights-bee-pet",
+  "version": "1.0.0",
+  "description": "PRTS·罗德岛桌面蜂群协议 — Arknights-flavored Windows desktop pet bee-raising game",
+  "private": true,
+  "main": "dist/main/main.js",
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "watch": "node scripts/build.mjs --watch",
+    "typecheck": "tsc --noEmit",
+    "test": "node scripts/test.mjs",
+    "check": "npm run typecheck && npm run build && npm test",
+    "start": "node scripts/build.mjs && electron .",
+    "dev": "node scripts/build.mjs && electron . --dev",
+    "smoke": "node scripts/build.mjs && electron . --smoke-test",
+    "package": "node scripts/package.mjs"
+  },
+  "dependencies": {
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "@types/react": "^19.0.0",
+    "@types/react-dom": "^19.0.0",
+    "electron": "^45.6.1",
+    "esbuild": "^0.25.0",
+    "rcedit": "^5.0.2",
+    "typescript": "^5.8.0"
+  }
+}

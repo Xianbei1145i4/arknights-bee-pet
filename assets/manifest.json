@@ -1,0 +1,324 @@
+{
+  "version": "1.0.0",
+  "artStyle": {
+    "sourceDna": "Swarm pixel-art bee (logo.svg, 20x20 crispEdges grid)",
+    "rendering": "crispEdges",
+    "facing": "left",
+    "baseOutline": "#451c1e",
+    "uiTheme": {
+      "bgDark": "#14161a",
+      "bgPanel": "#1e2228",
+      "accentGold": "#f8e081",
+      "accentAmber": "#e9c349",
+      "accentCyan": "#38d9c0",
+      "accentIce": "#7de2fc",
+      "accentCrimson": "#e4566a",
+      "accentViolet": "#c678ff"
+    }
+  },
+  "sprites": {
+    "bee-worker": {
+      "path": "sprites/bee-worker.svg",
+      "flapPath": "sprites/bee-worker-flap.svg",
+      "category": "bee",
+      "beeType": "worker",
+      "zhName": "基础工蜂",
+      "width": 20,
+      "height": 20,
+      "viewBox": "0 0 20 20",
+      "palette": ["#fef5cd", "#f8e081", "#e9c349", "#b1502f", "#451c1e", "#e4566a"],
+      "description": "Faithful Swarm pixel-art Worker Bee with 3-prong golden crown, ruby gem, rosy blush, dark stripes, and translucent wings."
+    },
+    "bee-worker-flap": {
+      "path": "sprites/bee-worker-flap.svg",
+      "category": "bee-anim",
+      "beeType": "worker",
+      "zhName": "基础工蜂（振翅帧）",
+      "width": 20,
+      "height": 20,
+      "viewBox": "0 0 20 20",
+      "palette": ["#fef5cd", "#f8e081", "#e9c349", "#b1502f", "#451c1e", "#e4566a"],
+      "description": "Downstroke wing-flap animation frame for Worker Bee."
+    },
+    "bee-swift": {
+      "path": "sprites/bee-swift.svg",
+      "flapPath": "sprites/bee-swift-flap.svg",
+      "category": "bee",
+      "beeType": "swift",
+      "zhName": "灵巧蜜蜂",
+      "width": 20,
+      "height": 20,
+      "viewBox": "0 0 20 20",
+      "palette": ["#fae67a", "#e8c042", "#28c7b7", "#7ef9e8", "#1b4f56", "#451c1e"],
+      "description": "Swift Bee (卫戍协议·灵巧) with cyan-emerald wind goggles, trailing speed scarf, slate-teal stripes, and aquamarine speed wings."
+    },
+    "bee-swift-flap": {
+      "path": "sprites/bee-swift-flap.svg",
+      "category": "bee-anim",
+      "beeType": "swift",
+      "zhName": "灵巧蜜蜂（振翅帧）",
+      "width": 20,
+      "height": 20,
+      "viewBox": "0 0 20 20",
+      "palette": ["#fae67a", "#e8c042", "#28c7b7", "#7ef9e8", "#1b4f56", "#451c1e"],
+      "description": "Downstroke wing-flap animation frame for Swift Bee."
+    },
+    "bee-steadfast": {
+      "path": "sprites/bee-steadfast.svg",
+      "flapPath": "sprites/bee-steadfast-flap.svg",
+      "category": "bee",
+      "beeType": "steadfast",
+      "zhName": "坚守蜜蜂",
+      "width": 20,
+      "height": 20,
+      "viewBox": "0 0 20 20",
+      "palette": ["#f5cf64", "#df9f32", "#8ea2b8", "#526275", "#ff8f2e", "#451c1e"],
+      "description": "Steadfast Bee (卫戍协议·坚守) with steel Defender helmet, warm amber-steel tower shield on flank, and glowing hearth thermal core for frost resistance."
+    },
+    "bee-steadfast-flap": {
+      "path": "sprites/bee-steadfast-flap.svg",
+      "category": "bee-anim",
+      "beeType": "steadfast",
+      "zhName": "坚守蜜蜂（振翅帧）",
+      "width": 20,
+      "height": 20,
+      "viewBox": "0 0 20 20",
+      "palette": ["#f5cf64", "#df9f32", "#8ea2b8", "#526275", "#ff8f2e", "#451c1e"],
+      "description": "Downstroke wing-flap animation frame for Steadfast Bee."
+    },
+    "bee-assist": {
+      "path": "sprites/bee-assist.svg",
+      "flapPath": "sprites/bee-assist-flap.svg",
+      "category": "bee",
+      "beeType": "assist",
+      "zhName": "助力蜜蜂",
+      "width": 20,
+      "height": 20,
+      "viewBox": "0 0 20 20",
+      "palette": ["#faea8c", "#ebc352", "#c678ff", "#75489c", "#ffe866", "#451c1e"],
+      "description": "Assist Bee (卫戍协议·助力) with floating golden supporter halo, amethyst tiara, violet-plum stripes, lavender fairy wings, and floating golden pollen sparkles."
+    },
+    "bee-assist-flap": {
+      "path": "sprites/bee-assist-flap.svg",
+      "category": "bee-anim",
+      "beeType": "assist",
+      "zhName": "助力蜜蜂（振翅帧）",
+      "width": 20,
+      "height": 20,
+      "viewBox": "0 0 20 20",
+      "palette": ["#faea8c", "#ebc352", "#c678ff", "#75489c", "#ffe866", "#451c1e"],
+      "description": "Downstroke wing-flap animation frame for Assist Bee."
+    },
+    "bee-precision": {
+      "path": "sprites/bee-precision.svg",
+      "flapPath": "sprites/bee-precision-flap.svg",
+      "category": "bee",
+      "beeType": "precision",
+      "zhName": "精准蜜蜂",
+      "width": 20,
+      "height": 20,
+      "viewBox": "0 0 20 20",
+      "palette": ["#f7dc72", "#e0b038", "#ff3657", "#555c6e", "#252730", "#451c1e"],
+      "description": "Precision Bee (卫戍协议·精准) with tactical sniper cap, comms beacon antenna, glowing crimson targeting reticle eye, crimson sash, and laser-tipped metallic stinger."
+    },
+    "bee-precision-flap": {
+      "path": "sprites/bee-precision-flap.svg",
+      "category": "bee-anim",
+      "beeType": "precision",
+      "zhName": "精准蜜蜂（振翅帧）",
+      "width": 20,
+      "height": 20,
+      "viewBox": "0 0 20 20",
+      "palette": ["#f7dc72", "#e0b038", "#ff3657", "#555c6e", "#252730", "#451c1e"],
+      "description": "Downstroke wing-flap animation frame for Precision Bee."
+    },
+    "bee-frozen": {
+      "path": "sprites/bee-frozen.svg",
+      "category": "bee-state",
+      "zhName": "冰封蜜蜂",
+      "width": 20,
+      "height": 20,
+      "viewBox": "0 0 20 20",
+      "palette": ["#ffffff", "#ccf6ff", "#8be3ff", "#4db8f0", "#23649e", "#1a2f4a"],
+      "description": "Standalone frozen-solid Swarm bee encased inside a crystalline cyan ice block with hanging pixel icicles."
+    },
+    "overlay-frozen": {
+      "path": "sprites/overlay-frozen.svg",
+      "category": "overlay",
+      "zhName": "冻结冰块覆层",
+      "width": 20,
+      "height": 20,
+      "viewBox": "0 0 20 20",
+      "palette": ["#ffffff", "#d6f9ff", "#9be8ff", "#4db8f0", "#23649e"],
+      "description": "Semi-transparent crystalline ice-block overlay designed to composite directly over any bee sprite when frozen."
+    },
+    "hive-standard": {
+      "path": "sprites/hive-standard.svg",
+      "category": "hive",
+      "hiveType": "standard",
+      "zhName": "标准生态蜂箱",
+      "width": 24,
+      "height": 24,
+      "viewBox": "0 0 24 24",
+      "palette": ["#ffe89e", "#f5cb62", "#db9c35", "#a86124", "#526275", "#38d9c0", "#451c1e"],
+      "description": "Cozy golden oak Standard Hive with Rhodes tactical slate roof, cyan tag accent, embossed honeycomb crest, and honey drip at entrance."
+    },
+    "hive-farsight": {
+      "path": "sprites/hive-farsight.svg",
+      "category": "hive",
+      "hiveType": "farsight",
+      "zhName": "远见协议蜂箱",
+      "width": 24,
+      "height": 24,
+      "viewBox": "0 0 24 24",
+      "palette": ["#fff09e", "#f5c84c", "#38e8d4", "#c2fff7", "#384252", "#1a1f29"],
+      "description": "High-tech Farsight Protocol Hive with gilded armor frame, glowing cyan optical prism eye crest, and radiant golden honeycomb chambers."
+    },
+    "hive-ice": {
+      "path": "sprites/hive-ice.svg",
+      "category": "hive",
+      "hiveType": "ice",
+      "zhName": "谢拉格冰蜂巢",
+      "width": 24,
+      "height": 24,
+      "viewBox": "0 0 24 24",
+      "palette": ["#ffffff", "#d6f8ff", "#8ae3ff", "#49a8e3", "#6ef7ff", "#ffe885", "#1c3557"],
+      "description": "Crystalline Kjerag Ice Hive with glacier roof spires, hanging icicles, frosted snowflake crest, and glowing Ice Honey doorway."
+    },
+    "flower-gold": {
+      "path": "sprites/flower-gold.svg",
+      "category": "flower",
+      "flowerType": "gold",
+      "zhName": "源石金盏花",
+      "width": 20,
+      "height": 20,
+      "viewBox": "0 0 20 20",
+      "palette": ["#fff4a3", "#f8cc46", "#eb8e24", "#46b85e", "#267d42", "#451c1e"],
+      "description": "Starter Originium Marigold with warm layered golden-orange petals and glowing amber diamond core."
+    },
+    "flower-sun": {
+      "path": "sprites/flower-sun.svg",
+      "category": "flower",
+      "flowerType": "sun",
+      "zhName": "罗德岛向日葵",
+      "width": 20,
+      "height": 20,
+      "viewBox": "0 0 20 20",
+      "palette": ["#fff59e", "#f7cb36", "#de8f21", "#5e3624", "#48ba5d", "#451c1e"],
+      "description": "Rhodes Sunflower with full crown of sunny petals and pollen-speckled cocoa seed disk."
+    },
+    "flower-clover": {
+      "path": "sprites/flower-clover.svg",
+      "category": "flower",
+      "flowerType": "clover",
+      "zhName": "卡西米尔四叶草",
+      "width": 20,
+      "height": 20,
+      "viewBox": "0 0 20 20",
+      "palette": ["#9af7a3", "#44c767", "#248f48", "#ffe875", "#ffffff", "#1a4229"],
+      "description": "Kazimierz Lucky 4-Leaf Clover featuring a glowing golden knight-star blossom at center."
+    },
+    "flower-frost": {
+      "path": "sprites/flower-frost.svg",
+      "category": "flower",
+      "flowerType": "frost",
+      "zhName": "谢拉格霜铃草",
+      "width": 20,
+      "height": 20,
+      "viewBox": "0 0 20 20",
+      "palette": ["#ffffff", "#d4f9ff", "#7de0ff", "#3895d6", "#fff08f", "#1e3c5e"],
+      "description": "Kjerag Frostbell with graceful arching crystal stem, twin glacier bell blossoms, golden stamens, and snow sparkles."
+    },
+    "flower-osmanthus": {
+      "path": "sprites/flower-osmanthus.svg",
+      "category": "flower",
+      "flowerType": "osmanthus",
+      "zhName": "炎国金桂",
+      "width": 20,
+      "height": 20,
+      "viewBox": "0 0 20 20",
+      "palette": ["#fff5b3", "#ffd447", "#eb8e21", "#369462", "#6e422e", "#3d2118"],
+      "description": "Yan Golden Osmanthus bonsai branch blooming with fragrant saffron-gold blossom clusters and jade leaves."
+    },
+    "icon-honey": {
+      "path": "sprites/icon-honey.svg",
+      "category": "icon",
+      "zhName": "蜂蜜图标",
+      "width": 16,
+      "height": 16,
+      "viewBox": "0 0 16 16",
+      "palette": ["#ffffff", "#fff4a8", "#f8cb42", "#e69622", "#451c1e"],
+      "description": "Primary currency icon: glossy golden pixel honey drop."
+    },
+    "icon-pollen": {
+      "path": "sprites/icon-pollen.svg",
+      "category": "icon",
+      "zhName": "花粉图标",
+      "width": 16,
+      "height": 16,
+      "viewBox": "0 0 16 16",
+      "palette": ["#ffffff", "#fff7b8", "#ffd64f", "#eb9621", "#6b3719"],
+      "description": "Pollen resource icon: trio of radiant golden pollen grains with sparkles."
+    },
+    "icon-ice-honey": {
+      "path": "sprites/icon-ice-honey.svg",
+      "category": "icon",
+      "zhName": "冰蜂蜜图标",
+      "width": 16,
+      "height": 16,
+      "viewBox": "0 0 16 16",
+      "palette": ["#ffffff", "#ccf9ff", "#6be0ff", "#2e92d9", "#ffe978", "#1a385e"],
+      "description": "Rare Ice Honey currency icon: faceted glacier-cyan crystal honey drop with warm golden core."
+    },
+    "icon-point": {
+      "path": "sprites/icon-point.svg",
+      "category": "icon",
+      "zhName": "研发点数图标",
+      "width": 16,
+      "height": 16,
+      "viewBox": "0 0 16 16",
+      "palette": ["#ffffff", "#ffe66b", "#38e8d4", "#566882", "#181e28"],
+      "description": "PRTS Skill Point icon: Arknights-styled tactical cyan-and-gold Originium rhombus chip."
+    },
+    "icon-heater": {
+      "path": "sprites/icon-heater.svg",
+      "category": "icon",
+      "zhName": "源石暖炉图标",
+      "width": 16,
+      "height": 16,
+      "viewBox": "0 0 16 16",
+      "palette": ["#fff39c", "#ffae33", "#ff5d2b", "#7c8ba1", "#4b5666", "#1c2029"],
+      "description": "Originium Warmer module icon for Ice Hive thermal protection."
+    },
+    "icon-elite-1": {
+      "path": "sprites/icon-elite-1.svg",
+      "category": "badge",
+      "zhName": "精英化一阶徽章",
+      "width": 16,
+      "height": 16,
+      "viewBox": "0 0 16 16",
+      "palette": ["#ffffff", "#d4e8fa", "#5cd4f7", "#2b6e9e", "#182330"],
+      "description": "Arknights-inspired Elite 1 promotion chevron & crystal diamond badge."
+    },
+    "icon-elite-2": {
+      "path": "sprites/icon-elite-2.svg",
+      "category": "badge",
+      "zhName": "精英化二阶徽章",
+      "width": 16,
+      "height": 16,
+      "viewBox": "0 0 16 16",
+      "palette": ["#ffffff", "#fff49e", "#f5c238", "#c47718", "#ff4564", "#3b1c17"],
+      "description": "Arknights-inspired Elite 2 double-winged royal gold crest with ruby crown diamond."
+    },
+    "app-icon": {
+      "path": "sprites/app-icon.svg",
+      "category": "app",
+      "zhName": "应用图标",
+      "width": 24,
+      "height": 24,
+      "viewBox": "0 0 24 24",
+      "palette": ["#1e2430", "#ffe985", "#e9c349", "#38d9c0", "#f8e081", "#e4566a", "#451c1e"],
+      "description": "Tactical Rhodes dark slate badge with golden border, cyan corner ticks, and iconic Swarm pixel bee centered."
+    }
+  }
+}

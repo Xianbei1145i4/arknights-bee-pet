@@ -1,0 +1,302 @@
+/* Desktop Transparent Overlay & Arknights PRTS Mini HUD Styles (OWNER: `desktop`) */
+
+* {
+  box-sizing: border-box;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+html,
+body,
+#overlay-root {
+  margin: 0;
+  padding: 0;
+  width: 100vw;
+  height: 100vh;
+  overflow: hidden;
+  background: transparent;
+  font-family: 'Segoe UI', 'Microsoft YaHei', sans-serif;
+}
+
+#pet-canvas {
+  position: fixed;
+  inset: 0;
+  width: 100vw;
+  height: 100vh;
+  image-rendering: pixelated;
+  pointer-events: auto;
+  display: block;
+}
+
+#overlay-hud {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 20;
+}
+
+/* ==========================================================================
+   Arknights PRTS Mini HUD Pill
+   ========================================================================== */
+
+.prts-hud-pill {
+  position: fixed;
+  right: 18px;
+  bottom: 16px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 36px;
+  padding: 0 8px 0 6px;
+  background: rgba(18, 21, 27, 0.9);
+  border: 1px solid rgba(248, 224, 129, 0.42);
+  border-left: 3px solid #38d9c0;
+  clip-path: polygon(0 0, calc(100% - 8px) 0, 100% 8px, 100% 100%, 8px 100%, 0 calc(100% - 8px));
+  color: #f3f6fa;
+  font-size: 12px;
+  pointer-events: auto;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.48);
+  transition: border-color 0.16s ease, background 0.16s ease, opacity 0.2s ease;
+}
+
+.prts-hud-pill:hover {
+  background: rgba(24, 28, 36, 0.96);
+  border-color: rgba(248, 224, 129, 0.78);
+}
+
+.prts-hud-pill.is-dragging {
+  border-color: #f8e081;
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.62);
+}
+
+.prts-hud-pill.is-click-locked {
+  opacity: 0.62;
+  border-left-color: #7c8ba1;
+  pointer-events: none;
+}
+
+.prts-hud-pill.is-paused {
+  border-left-color: #e9c349;
+}
+
+.prts-hud-grip {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 2px;
+  padding: 6px 3px;
+  cursor: grab;
+  opacity: 0.55;
+  transition: opacity 0.15s ease;
+}
+
+.prts-hud-grip:hover {
+  opacity: 1;
+}
+
+.prts-hud-grip:active {
+  cursor: grabbing;
+}
+
+.prts-hud-grip span {
+  display: block;
+  width: 8px;
+  height: 1.5px;
+  background: #9aa7ba;
+}
+
+.prts-hud-icon {
+  width: 16px;
+  height: 16px;
+  image-rendering: pixelated;
+  display: block;
+  flex-shrink: 0;
+}
+
+.prts-hud-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 24px;
+  padding: 0 7px 0 4px;
+  background: rgba(56, 217, 192, 0.12);
+  border: 1px solid rgba(56, 217, 192, 0.38);
+  color: #e6fffb;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  cursor: pointer;
+  transition: background 0.15s ease, border-color 0.15s ease;
+}
+
+.prts-hud-brand:hover {
+  background: rgba(56, 217, 192, 0.24);
+  border-color: #38d9c0;
+}
+
+.prts-hud-brand-text {
+  font-family: 'Consolas', 'Segoe UI', monospace;
+}
+
+.prts-hud-resources {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.prts-hud-stat {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 24px;
+  padding: 0 6px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  color: #f4f6fa;
+  cursor: pointer;
+  transition: background 0.15s ease, border-color 0.15s ease;
+}
+
+.prts-hud-stat:hover {
+  background: rgba(248, 224, 129, 0.14);
+  border-color: rgba(248, 224, 129, 0.5);
+}
+
+.prts-hud-val {
+  font-family: 'Consolas', 'Cascadia Mono', monospace;
+  font-variant-numeric: tabular-nums;
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1;
+}
+
+.prts-stat-honey .prts-hud-val {
+  color: #f8e081;
+}
+
+.prts-stat-ice .prts-hud-val {
+  color: #7de2fc;
+}
+
+.prts-stat-point .prts-hud-val {
+  color: #38d9c0;
+}
+
+.prts-stat-point.has-points {
+  border-color: rgba(56, 217, 192, 0.72);
+  background: rgba(56, 217, 192, 0.14);
+  animation: prts-point-glow 2.2s ease-in-out infinite;
+}
+
+.prts-hud-frost {
+  display: inline-flex;
+  align-items: center;
+  height: 24px;
+  padding: 0 8px;
+  background: rgba(125, 226, 252, 0.16);
+  border: 1px solid #7de2fc;
+  color: #d4f8ff;
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+  animation: prts-frost-pulse 1.6s ease-in-out infinite;
+}
+
+.prts-hud-frost.is-critical {
+  background: rgba(228, 86, 106, 0.28);
+  border-color: #e4566a;
+  color: #ffdce2;
+  animation: prts-alert-pulse 0.95s ease-in-out infinite;
+}
+
+.prts-hud-frost:hover {
+  filter: brightness(1.18);
+}
+
+.prts-hud-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding-left: 3px;
+  border-left: 1px solid rgba(255, 255, 255, 0.12);
+}
+
+.prts-hud-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  color: #cbd5e1;
+  font-size: 12px;
+  line-height: 1;
+  cursor: pointer;
+  transition: background 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+}
+
+.prts-hud-icon-btn:hover {
+  background: rgba(248, 224, 129, 0.18);
+  border-color: rgba(248, 224, 129, 0.55);
+  color: #f8e081;
+}
+
+.prts-hud-icon-btn.is-active {
+  background: rgba(248, 224, 129, 0.22);
+  border-color: #f8e081;
+  color: #fff2a8;
+}
+
+.prts-hud-lock-hint {
+  font-size: 10px;
+  font-weight: 700;
+  color: #ffd475;
+  background: rgba(233, 195, 73, 0.16);
+  border: 1px solid rgba(233, 195, 73, 0.45);
+  padding: 2px 5px;
+  white-space: nowrap;
+}
+
+/* Compact collapsed state */
+.prts-hud-pill.is-collapsed .prts-stat-ice,
+.prts-hud-pill.is-collapsed .prts-stat-point,
+.prts-hud-pill.is-collapsed .prts-hud-icon-btn:not(.prts-hud-collapse),
+.prts-hud-pill.is-collapsed .prts-hud-brand-text {
+  display: none;
+}
+
+.is-hidden {
+  display: none !important;
+}
+
+@keyframes prts-point-glow {
+  0%, 100% {
+    box-shadow: 0 0 0 rgba(56, 217, 192, 0);
+  }
+  50% {
+    box-shadow: 0 0 8px rgba(56, 217, 192, 0.45);
+  }
+}
+
+@keyframes prts-frost-pulse {
+  0%, 100% {
+    box-shadow: 0 0 0 rgba(125, 226, 252, 0);
+  }
+  50% {
+    box-shadow: 0 0 10px rgba(125, 226, 252, 0.55);
+  }
+}
+
+@keyframes prts-alert-pulse {
+  0%, 100% {
+    box-shadow: 0 0 0 rgba(228, 86, 106, 0);
+    transform: translateY(0);
+  }
+  50% {
+    box-shadow: 0 0 12px rgba(228, 86, 106, 0.72);
+    transform: translateY(-0.5px);
+  }
+}

@@ -66,6 +66,7 @@ const AVATAR_FALLBACK_COLORS: Record<AvatarId, { hood: string; accent: string; b
   shu: { hood: '#eaf7f2', accent: '#45e6c8', body: '#34b896' },
   sakiko: { hood: '#c8d6eb', accent: '#e62952', body: '#241529' },
   amiya: { hood: '#4a3d38', accent: '#2fa89c', body: '#2c5a6e' },
+  morpheus: { hood: '#8e6ce6', accent: '#c9b3ff', body: '#272042' },
   custom: { hood: '#252b36', accent: '#f8e081', body: '#3a4559' },
 };
 
@@ -119,9 +120,10 @@ export class SpriteBank {
   }
 
   /**
-   * Preloads all 63 v2.0/v2.5 pixel-art sprites (v1 bees/hives/flowers/icons +
-   * Ave Mujica bee, 8 faction emblems, 15 equip icons, 4 Keeper Avatars, fever/crate icons,
-   * and 4 Soulsborne Crisis sprites: bonfire, boss-invader, soul-orb, icon-estus).
+   * Preloads all 67 v2.1 pixel-art sprites (v1 bees/hives/flowers/icons +
+   * Ave Mujica bee, 8 faction emblems, 16 equip icons incl. Carlton doll,
+   * 5 Keeper Avatars incl. Morpheus, fever/crate/treat/mission icons,
+   * and 4 Soulsborne Crisis sprites).
    */
   public preloadCoreSprites(): void {
     for (const bee of ALL_BEE_TYPES) {
@@ -569,6 +571,40 @@ export class SpriteBank {
     ctx.strokeStyle = '#fff5b3';
     ctx.lineWidth = 2;
     ctx.stroke();
+    ctx.restore();
+  }
+
+  public drawFallbackNectarTreat(ctx: CanvasRenderingContext2D, size: number): void {
+    const r = Math.max(6, size * 0.32);
+    ctx.save();
+    ctx.fillStyle = '#38d9c0';
+    ctx.fillRect(-Math.round(r * 1.45), -Math.round(r * 0.55), Math.round(r * 0.6), Math.round(r * 1.1));
+    ctx.fillRect(Math.round(r * 0.85), -Math.round(r * 0.55), Math.round(r * 0.6), Math.round(r * 1.1));
+    ctx.beginPath();
+    ctx.arc(0, 0, r, 0, Math.PI * 2);
+    ctx.fillStyle = '#f8cb42';
+    ctx.fill();
+    ctx.strokeStyle = '#451c1e';
+    ctx.lineWidth = 2;
+    ctx.stroke();
+    ctx.fillStyle = '#fff9c4';
+    ctx.fillRect(-Math.round(r * 0.4), -Math.round(r * 0.4), 4, 4);
+    ctx.restore();
+  }
+
+  public drawFallbackCarlton(ctx: CanvasRenderingContext2D, size: number): void {
+    const r = Math.max(4, size * 0.38);
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(0, 0, r, 0, Math.PI * 2);
+    ctx.fillStyle = 'rgba(186, 158, 255, 0.85)';
+    ctx.fill();
+    ctx.strokeStyle = '#fff2c2';
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+    ctx.fillStyle = '#ffe36b';
+    ctx.fillRect(-3, -2, 2, 2);
+    ctx.fillRect(1, -2, 2, 2);
     ctx.restore();
   }
 }

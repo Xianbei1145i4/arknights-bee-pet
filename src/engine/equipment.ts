@@ -112,6 +112,7 @@ export interface BeeEquipAggregation {
   hasGravityPiano: boolean;
   hasMoltenShield: boolean;
   hasAccelHammer: boolean;
+  hasCarltonDoll: boolean;
   advancedEmblemFactions: CoreCovenantId[];
   hasAdvancedOrComboEquip: boolean;
   equippedCount: number;
@@ -182,6 +183,7 @@ export function computeBeeEquipAggregation(
   let hasGravityPiano = false;
   let hasMoltenShield = false;
   let hasAccelHammer = false;
+  let hasCarltonDoll = false;
   const advancedEmblemFactions: CoreCovenantId[] = [];
   let hasAdvancedOrComboEquip = false;
   let equippedCount = 0;
@@ -305,6 +307,13 @@ export function computeBeeEquipAggregation(
         feverChargeBonus += 12 * m;
         auraGothic = true;
         break;
+      case 'carlton_doll':
+        hasCarltonDoll = true;
+        honeyDelta += 0.3 * m;
+        pollenDelta += 0.4 * m;
+        iceDelta += 0.3 * m;
+        auraGothic = true;
+        break;
       default:
         break;
     }
@@ -339,6 +348,7 @@ export function computeBeeEquipAggregation(
     hasGravityPiano,
     hasMoltenShield,
     hasAccelHammer,
+    hasCarltonDoll,
     advancedEmblemFactions,
     hasAdvancedOrComboEquip,
     equippedCount,
@@ -373,7 +383,10 @@ function rollSingleCrateItem(
   const roll = rng();
 
   if (crateTier === 'standard') {
-    // 68% base, 20% consumable, 12% faction/mask
+    // 2% rare dream pull (carlton_doll), 66% base, 20% consumable, 12% faction/mask
+    if (roll < 0.02) {
+      return { id, itemId: 'carlton_doll', tier: 'combo', acquiredAt: now };
+    }
     if (roll < 0.68) {
       return {
         id,
@@ -401,8 +414,11 @@ function rollSingleCrateItem(
     };
   }
 
-  // Premium crate: 30% advanced, 35% faction/mask, 20% consumable (higher cucumber!), 15% base
-  if (roll < 0.3) {
+  // Premium crate: 8% rare carlton_doll, 26% advanced, 33% faction/mask, 20% consumable, 13% base
+  if (roll < 0.08) {
+    return { id, itemId: 'carlton_doll', tier: 'combo', acquiredAt: now };
+  }
+  if (roll < 0.34) {
     return {
       id,
       itemId: pickFrom(BASE_EQUIP_IDS, rng),
@@ -410,7 +426,7 @@ function rollSingleCrateItem(
       acquiredAt: now,
     };
   }
-  if (roll < 0.65) {
+  if (roll < 0.67) {
     const isMask = rng() < 0.45;
     const itemTier: EquipTier = rng() < 0.2 ? 'advanced' : 'base';
     if (isMask) {
@@ -424,7 +440,7 @@ function rollSingleCrateItem(
       acquiredAt: now,
     };
   }
-  if (roll < 0.85) {
+  if (roll < 0.87) {
     const cRoll = rng();
     const itemId: EquipItemId =
       cRoll < 0.45 ? 'cucumber_mortis' : cRoll < 0.8 ? 'dog_tag' : 'covenant_coin';

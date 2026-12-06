@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { ICON_SPRITES } from '../../shared/assets';
 import type { PanelTabId } from '../../shared/ipc';
+import { playSfx } from '../../shared/sfx';
 import type { AvatarId, GameAction, GameSnapshot } from '../../shared/types';
 import {
   AVATAR_ORDER,
@@ -13,6 +14,7 @@ import {
   getActiveAvatarName,
   spriteSrc,
 } from '../utils/format';
+import { MissionStrip } from './MissionStrip';
 
 export interface TopBarProps {
   snapshot: GameSnapshot;
@@ -38,6 +40,7 @@ export function TopBar({
 }: TopBarProps): React.ReactElement {
   const [logOpen, setLogOpen] = useState(false);
   const [avatarMenuOpen, setAvatarMenuOpen] = useState(false);
+  const [missionCollapsed, setMissionCollapsed] = useState(false);
 
   const computedHiveList = Object.values(snapshot.computedHives);
   const totalFrozen = computedHiveList.reduce((sum, h) => sum + h.frozenCount, 0);
@@ -74,6 +77,27 @@ export function TopBar({
     estusHasteSec > 0;
   const diffMeta = snapshot.catalog.difficulties?.[souls.difficulty];
 
+  // v2.1 Audio & Missions status
+  const audioOn = snapshot.settings.soundEnabled !== false && !snapshot.settings.muted;
+  const missions = snapshot.missions ?? [];
+  const claimedMissionsCount = missions.filter((m) => m.claimed).length;
+  const claimableMissionsCount = missions.filter((m) => m.completed && !m.claimed).length;
+
+  const handleToggleSound = () => {
+    const nextEnabled = !audioOn;
+    onDispatch({
+      type: 'UPDATE_SETTINGS',
+      patch: { soundEnabled: nextEnabled, muted: !nextEnabled },
+    });
+    if (nextEnabled) {
+      playSfx('click', {
+        soundEnabled: true,
+        muted: false,
+        soundVolume: snapshot.settings.soundVolume ?? 0.45,
+      });
+    }
+  };
+
   const handleQuickSelectAvatar = (id: AvatarId) => {
     if (id === 'custom' && !snapshot.settings.customAvatarDataUrl) {
       setAvatarMenuOpen(false);
@@ -107,7 +131,7 @@ export function TopBar({
               <span className="prts-tag">PRTS</span>
               <span className="prts-slash">//</span>
               <span className="prts-brand-name">蜂群协议</span>
-              <span className="prts-ver mono">v2.0</span>
+              <span className="prts-ver mono">v2.1</span>
             </div>
             <div className="prts-brand-sub">STRONGHOLD PROTOCOL // APIARY</div>
           </div>
@@ -322,6 +346,14 @@ export function TopBar({
             )}
           </div>
 
+          <button
+            className={`sound-top-btn ${audioOn ? 'is-on' : 'is-off'}`}
+            title={audioOn ? '点击静音 PRTS 战术音效' : '点击开启 PRTS 战术音效'}
+            onClick={handleToggleSound}
+          >
+            {audioOn ? '🔊' : '🔇'}
+          </button>
+
           <div className="prts-win-controls">
             <button
               className="prts-win-btn"
@@ -397,53 +429,90 @@ export function TopBar({
           })}
         </nav>
 
-        {/* Compact PRTS Status Ticker */}
-        <div className="prts-ticker-wrap">
-          <button
-            className={`prts-ticker ${latestLog ? `is-${latestLog.severity}` : ''}`}
-            onClick={() => {
-              setLogOpen((v) => !v);
-              setAvatarMenuOpen(false);
-            }}
-            title="点击展开最近 PRTS 播报日志"
-          >
-            <span className="ticker-dot" />
-            <span className="ticker-prefix mono">PRTS</span>
-            <span className="ticker-text">{tickerText}</span>
-            <span className="ticker-caret">{logOpen ? '▴' : '▾'}</span>
-          </button>
-
-          {logOpen && (
-            <div className="prts-log-popover">
-              <div className="log-pop-head">
-                <span>PRTS 实时作战记录</span>
-                <button className="log-pop-close" onClick={() => setLogOpen(false)}>
-                  关闭
-                </button>
-              </div>
-              <div className="log-pop-list">
-                {snapshot.recentLogs.length === 0 ? (
-                  <div className="log-pop-empty">暂无播报记录</div>
-                ) : (
-                  snapshot.recentLogs.slice(0, 14).map((entry) => (
-                    <div key={entry.id} className={`log-pop-item is-${entry.severity}`}>
-                      <span className="log-pop-time mono">
-                        {new Date(entry.timestamp).toLocaleTimeString('zh-CN', {
-                          hour12: false,
-                          hour: '2-digit',
-                          minute: '2-digit',
-                          second: '2-digit',
-                        })}
-                      </span>
-                      <span className="log-pop-text">{entry.text}</span>
-                    </div>
-                  ))
-                )}
-              </div>
-            </div>
+        {/* Compact Mission Toggle + PRTS Status Ticker */}
+        <div className="prts-subbar-right">
+          {missions.length > 0 && (
+            <button
+              className={`mission-top-pill ${!missionCollapsed ? 'is-open' : ''} ${
+                claimableMissionsCount > 0 ? 'has-claimable' : ''
+              }`}
+              title={
+                missionCollapsed
+                  ? '展开 PRTS 见习作战指令条'
+                  : '收起 PRTS 见习作战指令条'
+              }
+              onClick={() => {
+                playSfx('click', snapshot.settings);
+                setMissionCollapsed((v) => !v);
+              }}
+            >
+              <img src={spriteSrc(ICON_SPRITES.mission)} alt="指令" className="px-img-14" />
+              <span className="mono">
+                {claimedMissionsCount}/{missions.length}
+              </span>
+              {claimableMissionsCount > 0 && (
+                <span className="mission-top-dot">{claimableMissionsCount}</span>
+              )}
+            </button>
           )}
+
+          <div className="prts-ticker-wrap">
+            <button
+              className={`prts-ticker ${latestLog ? `is-${latestLog.severity}` : ''}`}
+              onClick={() => {
+                playSfx('click', snapshot.settings);
+                setLogOpen((v) => !v);
+                setAvatarMenuOpen(false);
+              }}
+              title="点击展开最近 PRTS 播报日志"
+            >
+              <span className="ticker-dot" />
+              <span className="ticker-prefix mono">PRTS</span>
+              <span className="ticker-text">{tickerText}</span>
+              <span className="ticker-caret">{logOpen ? '▴' : '▾'}</span>
+            </button>
+
+            {logOpen && (
+              <div className="prts-log-popover">
+                <div className="log-pop-head">
+                  <span>PRTS 实时作战记录</span>
+                  <button className="log-pop-close" onClick={() => setLogOpen(false)}>
+                    关闭
+                  </button>
+                </div>
+                <div className="log-pop-list">
+                  {snapshot.recentLogs.length === 0 ? (
+                    <div className="log-pop-empty">暂无播报记录</div>
+                  ) : (
+                    snapshot.recentLogs.slice(0, 14).map((entry) => (
+                      <div key={entry.id} className={`log-pop-item is-${entry.severity}`}>
+                        <span className="log-pop-time mono">
+                          {new Date(entry.timestamp).toLocaleTimeString('zh-CN', {
+                            hour12: false,
+                            hour: '2-digit',
+                            minute: '2-digit',
+                            second: '2-digit',
+                          })}
+                        </span>
+                        <span className="log-pop-text">{entry.text}</span>
+                      </div>
+                    ))
+                  )}
+                </div>
+              </div>
+            )}
+          </div>
         </div>
       </div>
+
+      {/* Row 3 (Collapsible): Compact PRTS 12-Step Guided Mission Strip */}
+      <MissionStrip
+        snapshot={snapshot}
+        collapsed={missionCollapsed}
+        onToggleCollapse={() => setMissionCollapsed((v) => !v)}
+        onNavigateTab={onSelectTab}
+        onDispatch={onDispatch}
+      />
     </header>
   );
 }

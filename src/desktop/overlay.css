@@ -300,6 +300,62 @@ body,
   border-color: #fff29c;
 }
 
+/* v2.1 Desktop Nectar Treat & Claimable PRTS Mission Badges */
+.prts-hud-treat {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 24px;
+  padding: 0 7px 0 4px;
+  background: rgba(248, 224, 129, 0.14);
+  border: 1px solid rgba(248, 224, 129, 0.48);
+  color: #fff3b8;
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: filter 0.14s ease, border-color 0.14s ease, opacity 0.14s ease;
+}
+
+.prts-hud-treat:hover {
+  filter: brightness(1.18);
+  border-color: #38d9c0;
+}
+
+.prts-hud-treat.is-active-treat {
+  background: linear-gradient(135deg, rgba(248, 224, 129, 0.34), rgba(56, 217, 192, 0.28));
+  border-color: #f8e081;
+  color: #fff9d6;
+  animation: prts-armory-pulse 1.2s ease-in-out infinite;
+}
+
+.prts-hud-treat.is-cooling {
+  opacity: 0.56;
+  border-color: rgba(148, 163, 184, 0.42);
+}
+
+.prts-hud-mission {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  height: 24px;
+  padding: 0 6px 0 4px;
+  background: rgba(56, 217, 192, 0.2);
+  border: 1px solid #38d9c0;
+  color: #e6fffb;
+  font-family: 'Consolas', 'Segoe UI', monospace;
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+  animation: prts-point-glow 1.4s ease-in-out infinite;
+}
+
+.prts-hud-mission:hover {
+  filter: brightness(1.18);
+  border-color: #f8e081;
+}
+
 .prts-hud-actions {
   display: inline-flex;
   align-items: center;
@@ -352,9 +408,10 @@ body,
   white-space: nowrap;
 }
 
-/* Compact collapsed state (keeps PRTS, Honey, FEVER, and Freeze Alert visible!) */
+/* Compact collapsed state (keeps PRTS, Honey, FEVER, Freeze, Invasion & Missions visible!) */
 .prts-hud-pill.is-collapsed .prts-stat-ice,
 .prts-hud-pill.is-collapsed .prts-stat-point,
+.prts-hud-pill.is-collapsed .prts-hud-treat,
 .prts-hud-pill.is-collapsed .prts-hud-icon-btn:not(.prts-hud-collapse),
 .prts-hud-pill.is-collapsed .prts-hud-brand-text {
   display: none;

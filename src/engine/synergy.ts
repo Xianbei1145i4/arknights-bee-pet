@@ -39,6 +39,7 @@ import {
   BONFIRE_LIT_THAW_PER_SEC,
   BONFIRE_WARM_THRESHOLD,
   BONFIRE_WARM_YIELD_MULT,
+  CARLTON_FROST_TRANSFER_RATIO,
   CHILLED_SPEED_FACTOR,
   CHILL_THRESHOLD,
   CORE_COVENANT_IDS,
@@ -54,6 +55,8 @@ import {
   GAME_CATALOG,
   INVADER_FROST_PRESSURE_PER_SEC,
   KJERAG_THERMOSTAT_MULT,
+  NECTAR_TREAT_MAX_ATTRACTED,
+  NECTAR_TREAT_SPEED_ADD,
   NON_ICE_THAW_PER_SEC,
   OSMANTHUS_ASSIST_BLOOM_MULT,
   PRECISION_CRIT_CHANCE_CAP,
@@ -542,6 +545,8 @@ export interface ComputedWorld {
   };
   /** Internal raw frost rate ignoring warmImmunitySec (used for offline progress calculations). */
   rawIceFrostRateByBee: Record<string, number>;
+  /** v2.1 Carlton Doll frost transfer rate into `bee.carltonCharge` (90% of Ice Hive frost buildup). */
+  carltonFrostTransferByBee: Record<string, number>;
   hiveMeta: Record<string, ComputedHiveMeta>;
   maxFarsightTier: number;
   maxInvestorTier: number;
@@ -557,10 +562,12 @@ export function computeWorldStats(
   hiveBloomTimers?: ReadonlyMap<string, number>,
   hiveFeverTiers?: ReadonlyMap<string, 1 | 2>,
   souls?: SoulsState,
+  nectarTreatActive = false,
 ): ComputedWorld {
   const computedHives: Record<string, HiveComputedStats> = {};
   const computedBees: Record<string, BeeComputedStats> = {};
   const rawIceFrostRateByBee: Record<string, number> = {};
+  const carltonFrostTransferByBee: Record<string, number> = {};
   const hiveMetaMap: Record<string, ComputedHiveMeta> = {};
 
   let totalHoneyPerSec = 0;
@@ -568,6 +575,7 @@ export function computeWorldStats(
   let totalIceHoneyPerSec = 0;
   let maxFarsightTier = 0;
   let maxInvestorTier = 0;
+  let treatAttractedCount = 0;
 
   // Difficulty, NG+, Bonfire & Estus global modifiers
   const diffMode = souls?.difficulty ?? 'standard';
@@ -1058,13 +1066,24 @@ export function computeWorldStats(
       const swiftAura = Math.min(SWIFT_AURA_CAP, rawSwiftAura[slot]);
       const swiftGlobal = activeE2SwiftCount * SWIFT_E2_GLOBAL_SPEED;
 
-      // Speed bonuses from v2.0 covenants, equipment & Estus Surge
+      // Speed bonuses from v2.0 covenants, equipment, Estus Surge & Desktop Nectar Treat
+      let treatSpeedAdd = 0;
+      if (
+        nectarTreatActive &&
+        frostState !== 'frozen' &&
+        treatAttractedCount < NECTAR_TREAT_MAX_ATTRACTED
+      ) {
+        treatAttractedCount += 1;
+        treatSpeedAdd = NECTAR_TREAT_SPEED_ADD;
+      }
+
       let extraSpeedAdd =
         eq.speedAdd +
         rawEquipNeighborSpeed[slot] +
         hasteHiveSpeedAdd +
         aegirShare.speedAdd +
-        (estusHasteActive ? ESTUS_HASTE_SPEED_ADD : 0);
+        (estusHasteActive ? ESTUS_HASTE_SPEED_ADD : 0) +
+        treatSpeedAdd;
 
       if (isKazimierz && coreTiers.kazimierz >= 1) {
         const kazStackSpeed = Math.min(0.35, getEffectiveStacks(stacks.kazimierz) * 0.005);
@@ -1187,6 +1206,11 @@ export function computeWorldStats(
           netFrostPerSec =
             bee.warmImmunitySec > 0 ? (activeThaw > 0 ? -activeThaw : 0) : rawNetFrost;
         }
+        // v2.1 Morpheus Carlton Doll transfers 90% of positive frost buildup to carltonCharge!
+        if (agg.hasCarltonDoll && netFrostPerSec > 0) {
+          carltonFrostTransferByBee[bee.id] = netFrostPerSec * CARLTON_FROST_TRANSFER_RATIO;
+          netFrostPerSec = netFrostPerSec * (1 - CARLTON_FROST_TRANSFER_RATIO);
+        }
         if (Object.is(netFrostPerSec, -0)) netFrostPerSec = 0;
       } else if (bonfireAshNonIceFrost > 0 && !estusHasteActive && !(feverActive && feverTier >= 2)) {
         rawIceFrostRateByBee[bee.id] = bonfireAshNonIceFrost;
@@ -1231,6 +1255,9 @@ export function computeWorldStats(
         equipBonuses: eq,
         hasAdvancedOrComboEquip: agg.hasAdvancedOrComboEquip,
         visualAura,
+        ...(agg.hasCarltonDoll || (bee.carltonCharge ?? 0) > 0
+          ? { carltonCharge: bee.carltonCharge ?? 0 }
+          : {}),
       };
 
       if (Number.isFinite(effectiveCycleSec) && effectiveCycleSec > 0) {
@@ -1305,6 +1332,8 @@ export function computeWorldStats(
       feverActive,
       feverRemainingSec,
       covenantStacks: { ...(hive.covenantStacks ?? {}) },
+      autoDefrostTimer: hive.type === 'ice' ? (hive.autoDefrostTimer ?? 0) : 0,
+      defrost5CooldownUntil: hive.defrost5CooldownUntil ?? 0,
     };
 
     totalHoneyPerSec += hiveHoneyPerSec;
@@ -1369,6 +1398,7 @@ export function computeWorldStats(
       iceHoneyPerSec: totalIceHoneyPerSec,
     },
     rawIceFrostRateByBee,
+    carltonFrostTransferByBee,
     hiveMeta: hiveMetaMap,
     maxFarsightTier,
     maxInvestorTier,

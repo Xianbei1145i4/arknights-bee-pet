@@ -3,6 +3,7 @@
  */
 
 import { ICON_SPRITES } from '../shared/assets';
+import { playSfx } from '../shared/sfx';
 import type {
   AvatarId,
   BeeVisualAura,
@@ -513,6 +514,20 @@ export class VfxSystem {
         rotation: randomRange(0, Math.PI * 2),
         vRot: 4,
       });
+    } else if (avatarId === 'morpheus') {
+      this.spawnParticle({
+        kind: 'sparkle',
+        x: x + randomRange(-22, 22),
+        y: y + randomRange(-22, 8),
+        vx: randomRange(-10, 10),
+        vy: randomRange(-22, -10),
+        gravity: -2,
+        size: randomRange(2.6, 4.2),
+        color: Math.random() < 0.6 ? '#c9b3ff' : '#fff2c2',
+        maxAge: randomRange(0.95, 1.4),
+        rotation: 0,
+        vRot: 0,
+      });
     } else {
       this.spawnParticle({
         kind: 'sparkle',
@@ -524,6 +539,71 @@ export class VfxSystem {
         size: 2.8,
         color: avatarId === 'custom' ? '#f8e081' : '#38d9c0',
         maxAge: 1.0,
+        rotation: 0,
+        vRot: 0,
+      });
+    }
+  }
+
+  public spawnTreatNibble(x: number, y: number): void {
+    this.spawnParticle({
+      kind: 'heart',
+      x: x + randomRange(-8, 8),
+      y: y - randomRange(6, 14),
+      vx: randomRange(-14, 14),
+      vy: randomRange(-36, -20),
+      gravity: 8,
+      size: 1.8,
+      color: '#ff94b8',
+      maxAge: 0.85,
+      rotation: 0,
+      vRot: 0,
+    });
+    for (let i = 0; i < 3; i++) {
+      this.spawnParticle({
+        kind: 'sparkle',
+        x: x + randomRange(-10, 10),
+        y: y + randomRange(-6, 6),
+        vx: randomRange(-24, 24),
+        vy: randomRange(-32, -10),
+        gravity: 40,
+        size: randomRange(2.5, 3.8),
+        color: i % 2 === 0 ? '#fff099' : '#38d9c0',
+        maxAge: 0.65,
+        rotation: 0,
+        vRot: 0,
+      });
+    }
+  }
+
+  public spawnCarltonBurst(x: number, y: number): void {
+    this.spawnParticle({
+      kind: 'ripple',
+      x,
+      y,
+      vx: 0,
+      vy: 0,
+      gravity: 0,
+      size: 92,
+      color: '#c9b3ff',
+      secondaryColor: '#fff2c2',
+      maxAge: 0.88,
+      rotation: 0,
+      vRot: 0,
+    });
+    for (let i = 0; i < 18; i++) {
+      const a = (Math.PI * 2 * i) / 18 + randomRange(-0.15, 0.15);
+      const spd = randomRange(42, 128);
+      this.spawnParticle({
+        kind: i % 2 === 0 ? 'sparkle' : 'pixel',
+        x,
+        y,
+        vx: Math.cos(a) * spd,
+        vy: Math.sin(a) * spd - 24,
+        gravity: 35,
+        size: randomRange(2.8, 5.2),
+        color: i % 3 === 0 ? '#fff4c2' : i % 2 === 0 ? '#c9b3ff' : '#a67cff',
+        maxAge: randomRange(0.75, 1.25),
         rotation: 0,
         vRot: 0,
       });
@@ -1044,6 +1124,11 @@ export class VfxSystem {
       return;
     }
 
+    if (avatarId === 'morpheus') {
+      this.spawnCarltonBurst(x, y - 6);
+      return;
+    }
+
     // doctor & custom
     const accent = avatarId === 'custom' ? '#f8e081' : '#38d9c0';
     this.spawnParticle({
@@ -1155,7 +1240,8 @@ export class VfxSystem {
     resolver: EntityPosResolver,
   ): void {
     const now = performance.now();
-    const { showSpeechBubbles, showFrostAlerts } = snapshot.settings;
+    const { showSpeechBubbles, showFrostAlerts, cozyFloatingText } = snapshot.settings;
+    const sfxOpts = snapshot.settings;
     const viewport = resolver.getViewport();
     const deployedCount = snapshot.bees.filter((b) => b.hiveId !== null).length;
 
@@ -1170,7 +1256,12 @@ export class VfxSystem {
           const throttleMs = deployedCount > 24 ? 520 : deployedCount > 10 ? 240 : 0;
           const lastAt = this.lastHarvestPopupByHive.get(ev.hiveId) ?? 0;
           const isSpecial = Boolean(ev.rainbow || ev.radiantLaser || ev.ammoVolley);
-          const mustShow = ev.isCrit || isSpecial || ev.iceHoney >= 0.5 || now - lastAt >= throttleMs;
+          const suppressRoutine = cozyFloatingText !== false && deployedCount > 8;
+          const mustShow =
+            ev.isCrit ||
+            isSpecial ||
+            ev.iceHoney >= 0.5 ||
+            (!suppressRoutine && now - lastAt >= throttleMs);
 
           if (ev.radiantLaser) {
             const origin = flowerPos ?? beePos ?? { x: hivePos.x - 42, y: hivePos.y - 36 };
@@ -1261,6 +1352,7 @@ export class VfxSystem {
         }
 
         case 'BEE_PETTED': {
+          playSfx('pet', sfxOpts);
           resolver.onBeeBounce?.(ev.beeId);
           const pos = resolver.getBeePos(ev.beeId) ?? { x: viewport.width * 0.5, y: viewport.height * 0.5 };
           this.spawnHearts(pos.x, pos.y - 6, 5);
@@ -1293,6 +1385,7 @@ export class VfxSystem {
         }
 
         case 'BEE_WARMED': {
+          playSfx('thaw', sfxOpts);
           resolver.onBeeHitShake?.(ev.beeId);
           const pos = resolver.getBeePos(ev.beeId) ?? { x: viewport.width * 0.5, y: viewport.height * 0.5 };
           this.spawnIceShatter(pos.x, pos.y, ev.thawed);
@@ -1378,6 +1471,7 @@ export class VfxSystem {
         }
 
         case 'HIVE_PATTED': {
+          playSfx('thaw', sfxOpts);
           resolver.onHivePat?.(ev.hiveId);
           const pos = resolver.getHivePos(ev.hiveId);
           if (pos) {
@@ -1399,6 +1493,7 @@ export class VfxSystem {
         }
 
         case 'HEAT_PULSE': {
+          playSfx('defrost5', sfxOpts);
           resolver.onHivePat?.(ev.hiveId);
           const pos = resolver.getHivePos(ev.hiveId);
           if (pos) {
@@ -1419,6 +1514,7 @@ export class VfxSystem {
         }
 
         case 'BEE_EVOLVED': {
+          playSfx('evolve', sfxOpts);
           resolver.onBeeEvolve?.(ev.beeId);
           const pos = resolver.getBeePos(ev.beeId) ?? { x: viewport.width * 0.5, y: viewport.height * 0.45 };
           this.spawnCelebrationBurst(pos.x, pos.y, ev.newElite === 2 ? 28 : 18);
@@ -1484,6 +1580,7 @@ export class VfxSystem {
         }
 
         case 'AIRDROP_CLAIMED': {
+          playSfx('crate', sfxOpts);
           const pos = resolver.getAirdropPos() ?? {
             x: viewport.width * 0.5,
             y: viewport.height * 0.4,
@@ -1550,6 +1647,7 @@ export class VfxSystem {
         // =====================================================================
 
         case 'fever_start': {
+          playSfx('fever', sfxOpts);
           resolver.onHiveFever?.(ev.hiveId);
           const pos = resolver.getHivePos(ev.hiveId) ?? {
             x: viewport.width * 0.5,
@@ -1583,6 +1681,7 @@ export class VfxSystem {
         }
 
         case 'equip_drop': {
+          playSfx('crate', sfxOpts);
           const pos =
             (ev.beeId ? resolver.getBeePos(ev.beeId) : null) ??
             (ev.hiveId ? resolver.getHivePos(ev.hiveId) : null) ?? {
@@ -1632,6 +1731,7 @@ export class VfxSystem {
         }
 
         case 'equip_merge': {
+          playSfx('merge', sfxOpts);
           const pos = resolver.getAvatarPos() ?? {
             x: viewport.width - 180,
             y: viewport.height - 110,
@@ -1670,6 +1770,7 @@ export class VfxSystem {
         }
 
         case 'miracle_proc': {
+          playSfx('evolve', sfxOpts);
           const pos =
             resolver.getBeePos(ev.beeId) ??
             resolver.getHivePos(ev.hiveId) ?? {
@@ -1785,6 +1886,7 @@ export class VfxSystem {
         }
 
         case 'AVATAR_CHEER': {
+          playSfx(ev.avatarId === 'morpheus' ? 'carlton' : 'pet', sfxOpts);
           resolver.onAvatarCheer?.();
           const pos = resolver.getAvatarPos() ?? {
             x: ev.pos.x * viewport.width,
@@ -1832,6 +1934,7 @@ export class VfxSystem {
         // =====================================================================
 
         case 'BONFIRE_LIT': {
+          playSfx('bonfire', sfxOpts);
           resolver.onBonfireKindled?.();
           const pos = resolver.getBonfirePos() ?? {
             x: viewport.width * 0.56,
@@ -1871,6 +1974,7 @@ export class VfxSystem {
         }
 
         case 'ESTUS_DRINK': {
+          playSfx('estus', sfxOpts);
           const origin =
             resolver.getAvatarPos() ??
             resolver.getBonfirePos() ?? {
@@ -1964,6 +2068,7 @@ export class VfxSystem {
         }
 
         case 'INVADER_PARRY': {
+          playSfx('parry', sfxOpts);
           resolver.onInvaderParried?.();
           const pos = resolver.getInvaderPos() ?? {
             x: ev.pos.x * viewport.width,
@@ -1985,6 +2090,7 @@ export class VfxSystem {
         }
 
         case 'ENEMY_FELLED': {
+          playSfx('enemy_felled', sfxOpts);
           const pos = resolver.getInvaderPos() ?? {
             x: ev.pos.x * viewport.width,
             y: ev.pos.y * viewport.height,
@@ -2018,6 +2124,7 @@ export class VfxSystem {
         }
 
         case 'HONEY_LOST': {
+          playSfx('honey_lost', sfxOpts);
           const pos = resolver.getSoulOrbPos() ?? {
             x: ev.orb.pos.x * viewport.width,
             y: ev.orb.pos.y * viewport.height,
@@ -2062,6 +2169,7 @@ export class VfxSystem {
         }
 
         case 'SOULS_RETRIEVED': {
+          playSfx('mission', sfxOpts);
           const pos = resolver.getSoulOrbPos() ?? {
             x: ev.pos.x * viewport.width,
             y: ev.pos.y * viewport.height,
@@ -2095,6 +2203,7 @@ export class VfxSystem {
         }
 
         case 'NG_PLUS_ASCEND': {
+          playSfx('enemy_felled', sfxOpts);
           const pos = resolver.getBonfirePos() ?? {
             x: viewport.width * 0.5,
             y: viewport.height * 0.5,
@@ -2115,6 +2224,195 @@ export class VfxSystem {
               fallbackX: pos.x,
               fallbackY: pos.y - 48,
               duration: 5.2,
+              force: true,
+            });
+          }
+          break;
+        }
+
+        // =====================================================================
+        // v2.1 Guided Missions, Ice Hive 10s-Defrost-5, Nectar Treat & Carlton
+        // =====================================================================
+
+        case 'MISSION_CLAIMED': {
+          playSfx('mission', sfxOpts);
+          const pos = resolver.getAvatarPos() ?? {
+            x: viewport.width - 170,
+            y: viewport.height - 96,
+          };
+          this.spawnCelebrationBurst(pos.x, pos.y - 12, 18);
+          this.spawnFloatingText({
+            x: pos.x,
+            y: pos.y - 44,
+            vy: -38,
+            text: `✦ 指令达成 · ${ev.title}`,
+            color: '#fff29c',
+            strokeColor: '#19313d',
+            scale: 1.14,
+            maxAge: 1.85,
+            isCrit: true,
+          });
+          if (showSpeechBubbles && ev.line) {
+            this.spawnBubble({
+              text: ev.line,
+              severity: 'celebrate',
+              anchorKind: 'screen',
+              fallbackX: viewport.width - 180,
+              fallbackY: viewport.height - 96,
+              duration: 4.2,
+              force: true,
+            });
+          }
+          break;
+        }
+
+        case 'DEFROST_5_BURST': {
+          if (!ev.auto || ev.thawedCount > 0) {
+            playSfx('defrost5', sfxOpts);
+          }
+          resolver.onHivePat?.(ev.hiveId);
+          const pos = resolver.getHivePos(ev.hiveId);
+          if (pos) {
+            // Sweeping cyan-to-warm defrost rings over the Ice Hive
+            this.spawnParticle({
+              kind: 'ripple',
+              x: pos.x,
+              y: pos.y,
+              vx: 0,
+              vy: 0,
+              gravity: 0,
+              size: 104,
+              color: '#7de2fc',
+              secondaryColor: '#ffbe4d',
+              maxAge: 0.82,
+              rotation: 0,
+              vRot: 0,
+            });
+            this.spawnThermalWave(pos.x, pos.y, 76, '#ffae42');
+            this.spawnFloatingText({
+              x: pos.x,
+              y: pos.y - 42,
+              vy: -38,
+              text: ev.auto
+                ? `❄ 自动热阀 · 解霜 ${ev.thawedCount} 只`
+                : `❄ 脉冲解冻! 解冻 ${ev.thawedCount} 只`,
+              color: '#b8f4ff',
+              strokeColor: '#163554',
+              scale: ev.auto ? 1.0 : 1.16,
+              maxAge: 1.55,
+              isCrit: !ev.auto,
+            });
+            if (!ev.auto && showSpeechBubbles && ev.line) {
+              this.spawnBubble({
+                text: ev.line,
+                severity: 'celebrate',
+                anchorKind: 'hive',
+                anchorId: ev.hiveId,
+                fallbackX: pos.x,
+                fallbackY: pos.y - 46,
+                duration: 3.8,
+              });
+            }
+          }
+          for (const bid of ev.beeIds.slice(0, 5)) {
+            resolver.onBeeHitShake?.(bid);
+            const bp = resolver.getBeePos(bid);
+            if (bp) {
+              this.spawnIceShatter(bp.x, bp.y, true);
+            }
+          }
+          break;
+        }
+
+        case 'NECTAR_TREAT_DROP': {
+          playSfx('treat', sfxOpts);
+          const pos = {
+            x: ev.treat.pos.x * viewport.width,
+            y: ev.treat.pos.y * viewport.height,
+          };
+          this.spawnParticle({
+            kind: 'ripple',
+            x: pos.x,
+            y: pos.y,
+            vx: 0,
+            vy: 0,
+            gravity: 0,
+            size: 84,
+            color: '#f8e081',
+            secondaryColor: '#38d9c0',
+            maxAge: 0.78,
+            rotation: 0,
+            vRot: 0,
+          });
+          this.spawnTreatNibble(pos.x, pos.y);
+          this.spawnFloatingText({
+            x: pos.x,
+            y: pos.y - 34,
+            vy: -36,
+            text: '🍬 源石蜜糖投放! +40% 速',
+            color: '#fff29c',
+            strokeColor: '#451c1e',
+            scale: 1.14,
+            maxAge: 1.65,
+            isCrit: true,
+          });
+          if (showSpeechBubbles && ev.line) {
+            this.spawnBubble({
+              text: ev.line,
+              severity: 'celebrate',
+              anchorKind: 'screen',
+              fallbackX: pos.x,
+              fallbackY: pos.y - 44,
+              duration: 3.8,
+              force: true,
+            });
+          }
+          break;
+        }
+
+        case 'CARLTON_REVIVE': {
+          playSfx('carlton', sfxOpts);
+          resolver.onBeeBounce?.(ev.beeId);
+          const pos =
+            resolver.getBeePos(ev.beeId) ??
+            resolver.getHivePos(ev.hiveId) ?? {
+              x: viewport.width * 0.5,
+              y: viewport.height * 0.5,
+            };
+          this.spawnCarltonBurst(pos.x, pos.y);
+          this.spawnFloatingText({
+            x: pos.x,
+            y: pos.y - 36,
+            vy: -42,
+            text: `✦ 卡尔顿梦境重生! +${formatAmount(ev.honeyBonus)} 蜂蜜`,
+            color: '#e5d4ff',
+            strokeColor: '#341c5c',
+            scale: 1.2,
+            maxAge: 1.9,
+            isCrit: true,
+          });
+          if (ev.frostCleared > 0) {
+            this.spawnFloatingText({
+              x: pos.x + 8,
+              y: pos.y - 54,
+              vy: -34,
+              text: `全箱驱寒 -${Math.round(ev.frostCleared)}`,
+              color: '#9ceeff',
+              strokeColor: '#1a2e4a',
+              scale: 0.96,
+              maxAge: 1.5,
+              isCrit: false,
+            });
+          }
+          if (showSpeechBubbles && ev.line) {
+            this.spawnBubble({
+              text: ev.line,
+              severity: 'gothic',
+              anchorKind: 'bee',
+              anchorId: ev.beeId,
+              fallbackX: pos.x,
+              fallbackY: pos.y - 34,
+              duration: 4.5,
               force: true,
             });
           }

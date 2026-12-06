@@ -7,11 +7,13 @@
 
 import { ICON_SPRITES } from '../shared/assets';
 import type { PanelTabId } from '../shared/ipc';
+import { playSfx } from '../shared/sfx';
 import type { GameSnapshot } from '../shared/types';
 import type { SpriteBank } from './sprites';
 import { formatAmount } from './vfx';
 
 const HUD_POS_KEY = 'arkbee.overlayHudPos.v1';
+const TREAT_COOLDOWN_MS = 20_000;
 
 interface SavedHudPos {
   left: number;
@@ -24,6 +26,7 @@ export interface OverlayHudCallbacks {
   onTriggerFever: (hiveId: string, isActive: boolean) => void;
   onDrinkEstus: () => void;
   onStrikeInvader: () => void;
+  onDropTreat: () => void;
   onToggleClickThroughLock: () => void;
   onToggleLayoutLock: () => void;
   onDragStateChanged: (dragging: boolean) => void;
@@ -56,6 +59,12 @@ export class OverlayHud {
   private readonly invaderBtn: HTMLButtonElement;
   private readonly invaderTextEl: HTMLSpanElement;
 
+  private readonly treatBtn: HTMLButtonElement;
+  private readonly treatTextEl: HTMLSpanElement;
+
+  private readonly missionBtn: HTMLButtonElement;
+  private readonly missionTextEl: HTMLSpanElement;
+
   private readonly openPanelBtn: HTMLButtonElement;
   private readonly armoryBtn: HTMLButtonElement;
   private readonly layoutLockBtn: HTMLButtonElement;
@@ -67,6 +76,7 @@ export class OverlayHud {
   private coldestHiveId: string | null = null;
   private feverHiveId: string | null = null;
   private feverIsActive = false;
+  private treatCooldownUntil = 0;
   private collapsed = false;
 
   private dragging = false;
@@ -177,6 +187,30 @@ export class OverlayHud {
     this.invaderBtn.appendChild(this.invaderTextEl);
     this.pill.appendChild(this.invaderBtn);
 
+    // v2.1 Desktop Nectar Treat ("撒蜜糖") button
+    this.treatBtn = document.createElement('button');
+    this.treatBtn.type = 'button';
+    this.treatBtn.className = 'prts-hud-treat';
+    this.treatTextEl = document.createElement('span');
+    this.treatTextEl.textContent = '蜜糖';
+    this.treatBtn.title = '在桌面投放「源石蜜糖」逗蜂零食（20s 冷却 · Shift+左键蜂箱/花朵也可定点投放）';
+    this.treatBtn.append(
+      this.createIcon(sprites.getUrl(ICON_SPRITES.treatNectar), '源石蜜糖'),
+      this.treatTextEl,
+    );
+    this.pill.appendChild(this.treatBtn);
+
+    // v2.1 Claimable PRTS Guided Mission badge
+    this.missionBtn = document.createElement('button');
+    this.missionBtn.type = 'button';
+    this.missionBtn.className = 'prts-hud-mission is-hidden';
+    this.missionTextEl = document.createElement('span');
+    this.missionBtn.append(
+      this.createIcon(sprites.getUrl(ICON_SPRITES.mission), 'PRTS指令'),
+      this.missionTextEl,
+    );
+    this.pill.appendChild(this.missionBtn);
+
     // Quick toggle & Armory buttons
     const actionsGroup = document.createElement('div');
     actionsGroup.className = 'prts-hud-actions';
@@ -225,23 +259,31 @@ export class OverlayHud {
       e.stopPropagation();
     });
 
-    // Wire button actions
+    // Wire button actions (with crisp Web Audio tactical click SFX!)
+    const clickSfx = () => playSfx('click', this.snapshot?.settings);
+
     this.openPanelBtn.addEventListener('click', () => {
+      clickSfx();
       this.callbacks.onOpenPanel('hives');
     });
     this.armoryBtn.addEventListener('click', () => {
+      clickSfx();
       this.callbacks.onOpenPanel('armory');
     });
     this.honeyItem.addEventListener('click', () => {
+      clickSfx();
       this.callbacks.onOpenPanel('shop');
     });
     this.iceItem.addEventListener('click', () => {
+      clickSfx();
       this.callbacks.onOpenPanel('hives', this.coldestHiveId ?? undefined);
     });
     this.pointItem.addEventListener('click', () => {
+      clickSfx();
       this.callbacks.onOpenPanel('tech');
     });
     this.feverBtn.addEventListener('click', () => {
+      clickSfx();
       if (this.feverHiveId) {
         this.callbacks.onTriggerFever(this.feverHiveId, this.feverIsActive);
       } else {
@@ -249,6 +291,7 @@ export class OverlayHud {
       }
     });
     this.frostAlertBtn.addEventListener('click', () => {
+      clickSfx();
       if (this.coldestHiveId) {
         this.callbacks.onJumpToFreezingHive(this.coldestHiveId);
       } else {
@@ -261,13 +304,24 @@ export class OverlayHud {
     this.invaderBtn.addEventListener('click', () => {
       this.callbacks.onStrikeInvader();
     });
+    this.treatBtn.addEventListener('click', () => {
+      clickSfx();
+      this.callbacks.onDropTreat();
+    });
+    this.missionBtn.addEventListener('click', () => {
+      clickSfx();
+      this.callbacks.onOpenPanel('hives');
+    });
     this.layoutLockBtn.addEventListener('click', () => {
+      clickSfx();
       this.callbacks.onToggleLayoutLock();
     });
     this.clickLockBtn.addEventListener('click', () => {
+      clickSfx();
       this.callbacks.onToggleClickThroughLock();
     });
     this.collapseBtn.addEventListener('click', () => {
+      clickSfx();
       this.collapsed = !this.collapsed;
       this.pill.classList.toggle('is-collapsed', this.collapsed);
       this.collapseBtn.textContent = this.collapsed ? '◂' : '▸';
@@ -484,6 +538,36 @@ export class OverlayHud {
     } else {
       this.estusBtn.classList.add('is-hidden');
       this.invaderBtn.classList.add('is-hidden');
+    }
+
+    // v2.1 Desktop Nectar Treat active / 20s cooldown indicator
+    const treat = snapshot.nectarTreat ?? null;
+    if (treat) {
+      this.treatCooldownUntil = Math.max(this.treatCooldownUntil, treat.createdAt + TREAT_COOLDOWN_MS);
+      const remSec = Math.max(1, Math.ceil((treat.expiresAt - snapshot.now) / 1000));
+      this.treatBtn.classList.add('is-active-treat');
+      this.treatBtn.classList.remove('is-cooling');
+      this.treatTextEl.textContent = `${remSec}s`;
+      this.treatBtn.title = `源石蜜糖生效中（剩余 ${remSec}s · 蜂群围吃 ${treat.nibbles} 次 · +40% 速）`;
+    } else {
+      const cdSec = Math.max(0, Math.ceil((this.treatCooldownUntil - snapshot.now) / 1000));
+      this.treatBtn.classList.remove('is-active-treat');
+      this.treatBtn.classList.toggle('is-cooling', cdSec > 0);
+      this.treatTextEl.textContent = cdSec > 0 ? `${cdSec}s` : '蜜糖';
+      this.treatBtn.title =
+        cdSec > 0
+          ? `源石蜜糖冷却中（${cdSec}s）`
+          : '撒一颗「源石蜜糖」逗桌面小蜜蜂（免费 · 20s 冷却 · Shift+左键也可定点投放）';
+    }
+
+    // v2.1 Claimable PRTS Guided Missions badge
+    const claimableCount = Array.isArray(snapshot.missions)
+      ? snapshot.missions.filter((m) => m.completed && !m.claimed).length
+      : 0;
+    this.missionBtn.classList.toggle('is-hidden', claimableCount <= 0);
+    if (claimableCount > 0) {
+      this.missionTextEl.textContent = `${claimableCount}`;
+      this.missionBtn.title = `有 ${claimableCount} 项 PRTS 见习指令已完成，点击打开终端领奖！`;
     }
 
     // Settings state

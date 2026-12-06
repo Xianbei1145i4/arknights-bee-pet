@@ -573,7 +573,9 @@ export function ArmoryView({
         <div className="section-head">
           <div>
             <div className="pane-kicker mono">FORGE RECIPES // MYTHIC COMBOS &amp; ADVANCEMENT</div>
-            <h2 className="section-title">锻造合成配方速查（2×同名基础装 → 进阶紫装 · 4 大神话组合）</h2>
+            <h2 className="section-title">
+              锻造合成配方速查（2×同名基础装 → 进阶紫装 · {comboRecipes.length} 大神话组合）
+            </h2>
           </div>
         </div>
 

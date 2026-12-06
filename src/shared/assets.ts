@@ -86,6 +86,7 @@ export const EQUIP_SPRITE_IDS: Record<EquipItemId, string> = {
   molten_shield: 'equip-molten-shield',
   radiant_scope: 'equip-radiant-scope',
   gravity_piano: 'equip-gravity-piano',
+  carlton_doll: 'equip-carlton',
   covenant_coin: 'equip-coin',
   dog_tag: 'equip-dogtag',
   cucumber_mortis: 'equip-cucumber',
@@ -104,6 +105,7 @@ export const AVATAR_SPRITE_IDS: Record<Exclude<AvatarId, 'custom'>, string> = {
   shu: 'avatar-shu',
   sakiko: 'avatar-sakiko',
   amiya: 'avatar-amiya',
+  morpheus: 'avatar-morpheus',
 };
 
 export function getAvatarSpriteId(avatarId: AvatarId): string | null {
@@ -142,6 +144,9 @@ export const ICON_SPRITES = {
   bossInvader: 'boss-invader',
   soulOrb: 'soul-orb',
   estus: 'icon-estus',
+  // v2.1 Guided Missions & Interactive Desktop Nectar Treat
+  treatNectar: 'treat-nectar',
+  mission: 'icon-mission',
 } as const;
 
 export interface AssetManifestEntry {

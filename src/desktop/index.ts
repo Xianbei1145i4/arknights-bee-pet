@@ -78,6 +78,10 @@ class DesktopOverlayApp {
         this.world.triggerInvaderParryVisual();
         void this.dispatchAction({ type: 'STRIKE_INVADER' });
       },
+      onDropTreat: () => {
+        const pos = this.world.getSmartTreatDropPos();
+        void this.dispatchAction({ type: 'DROP_NECTAR_TREAT', pos });
+      },
       onToggleClickThroughLock: () => {
         if (!this.snapshot) return;
         const next = !this.snapshot.settings.clickThroughLock;
@@ -232,6 +236,13 @@ class DesktopOverlayApp {
     const hit = this.world.hitTest(e.clientX, e.clientY);
     if (!hit) {
       this.setInteractive(false);
+      return;
+    }
+
+    // Shift + Left-Click on any hive, flower, or avatar drops a Desktop Nectar Treat right there!
+    if (e.shiftKey && (hit.kind === 'hive' || hit.kind === 'flower' || hit.kind === 'avatar')) {
+      const pos = this.world.screenToNorm(e.clientX, e.clientY);
+      void this.dispatchAction({ type: 'DROP_NECTAR_TREAT', pos });
       return;
     }
 

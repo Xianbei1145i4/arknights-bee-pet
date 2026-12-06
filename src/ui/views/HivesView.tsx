@@ -281,6 +281,18 @@ export function HivesView({
   const warmerTechUnlocked = hasTech(snapshot, 'unlock_warmer');
   const canAffordWarmer = canAfford(snapshot.currencies, snapshot.pricing.warmerCost);
 
+  // v2.1 Ice Hive 10s Thermal Defrost-5 Valve telemetry
+  const autoDefrostRemainingSec = Math.max(
+    0,
+    10 - (hiveComputed?.autoDefrostTimer ?? selectedHive?.autoDefrostTimer ?? 0),
+  );
+  const defrost5CdSec = Math.max(
+    0,
+    ((hiveComputed?.defrost5CooldownUntil ?? selectedHive?.defrost5CooldownUntil ?? 0) -
+      snapshot.now) /
+      1000,
+  );
+
   // v2.0 Soulsborne Crisis telemetry
   const souls = snapshot.souls;
   const bonfireFuelPct = Math.min(100, Math.max(0, Math.round(souls.bonfireFuel)));
@@ -659,14 +671,46 @@ export function HivesView({
               <span className="kjerag-badge mono">KJERAG THERMAL</span>
               <span className="kjerag-text">
                 {hiveComputed.frozenCount > 0
-                  ? `警报！${hiveComputed.frozenCount} 只蜜蜂已冻僵！快点搓暖或释放热能脉冲！`
+                  ? `警报！${hiveComputed.frozenCount} 只蜜蜂已冻僵！速点脉冲解5冻结！`
                   : hiveComputed.chilledCount > 0
                     ? `${hiveComputed.chilledCount} 只蜜蜂受寒（-30%速）`
                     : '谢拉格极寒蜂巢运行正常 · 冰蜂蜜酿造中'}
               </span>
+              <span
+                className="auto-defrost-pill mono"
+                title="每 10 秒自动排气阀循环，自动解冻/降温最多 5 只最寒冷蜜蜂"
+              >
+                自动解5阀 {autoDefrostRemainingSec.toFixed(0)}s
+              </span>
             </div>
 
             <div className="kjerag-controls">
+              {/* v2.1 Manual 10s-CD Defrost-5 Button */}
+              <button
+                className={`kjerag-ctrl-btn is-defrost5 ${
+                  hiveComputed.frozenCount > 0 && defrost5CdSec <= 0 ? 'is-urgent-defrost' : ''
+                }`}
+                disabled={defrost5CdSec > 0}
+                onClick={() =>
+                  onDispatch(
+                    { type: 'TRIGGER_DEFROST_5', hiveId: selectedHive.id },
+                    '❄ 脉冲解冻释放！最多 5 只冻结/受寒蜜蜂瞬间回暖！',
+                  )
+                }
+                title="10 秒冷却主动技：立刻解冻最多 5 只冻结/最冷蜜蜂，清除 -45 寒冷并赠 5 秒抗寒免疫！"
+              >
+                {defrost5CdSec > 0 && (
+                  <span
+                    className="cd-fill"
+                    style={{ width: `${Math.min(100, (defrost5CdSec / 10) * 100)}%` }}
+                  />
+                )}
+                <span className="cd-label">
+                  {defrost5CdSec > 0
+                    ? `解5冷却 (${defrost5CdSec.toFixed(1)}s)`
+                    : '❄ 脉冲解冻 · 解5冻结'}
+                </span>
+              </button>
               {selectedHive.hasWarmer ? (
                 <button
                   className={`kjerag-ctrl-btn ${selectedHive.warmerOn ? 'is-warm-on' : 'is-warm-off'}`}

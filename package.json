@@ -1,7 +1,7 @@
 {
   "name": "arknights-bee-pet",
-  "version": "2.0.0",
-  "description": "PRTS·罗德岛桌面蜂群协议 v2.0 — 明日方舟卫戍协议 × 颂乐人偶 × 传火受苦 Windows 桌宠养蜂游戏",
+  "version": "2.1.0",
+  "description": "PRTS·罗德岛桌面蜂群协议 v2.1 — 明日方舟卫戍协议 × 颂乐人偶 × 莫菲丝 × 传火受苦 Windows 桌宠养蜂游戏",
   "private": true,
   "main": "dist/main/main.js",
   "scripts": {

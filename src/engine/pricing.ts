@@ -67,6 +67,34 @@ export function getEffectiveStacks(rawStacks: number | undefined): number {
   return COVENANT_STACK_SOFT_CAP + (clamped - COVENANT_STACK_SOFT_CAP) * 0.5;
 }
 
+/**
+ * v2.1 Early-Game Pacing Ramp (§9.6):
+ * Smooths the first 3 skill point purchases on standard/souls (1.0x / 1.15x / 1.30x -> full priceMult).
+ */
+export function getEarlySkillPointPriceMult(boughtCount: number, fullPriceMult: number): number {
+  if (fullPriceMult <= 1.0) return fullPriceMult;
+  if (boughtCount <= 0) return Math.min(fullPriceMult, 1.0);
+  if (boughtCount === 1) return Math.min(fullPriceMult, 1.15);
+  if (boughtCount === 2) return Math.min(fullPriceMult, 1.3);
+  return fullPriceMult;
+}
+
+/** v2.1 Early-Game Pacing Ramp (§9.6): first 4 recruited bees (totalBees < 6) get 0.75x subsidy (min 1.0x). */
+export function getEarlyBeePriceMult(totalBees: number, fullPriceMult: number): number {
+  if (totalBees < 6 && fullPriceMult > 1.0) {
+    return Math.max(1.0, fullPriceMult * 0.75);
+  }
+  return fullPriceMult;
+}
+
+/** v2.1 Early-Game Pacing Ramp (§9.6): 2nd hive (hiveCount === 1) gets 0.75x subsidy (min 1.0x). */
+export function getEarlyHivePriceMult(hiveCount: number, fullPriceMult: number): number {
+  if (hiveCount === 1 && fullPriceMult > 1.0) {
+    return Math.max(1.0, fullPriceMult * 0.75);
+  }
+  return fullPriceMult;
+}
+
 export function getSkillPointHoneyCost(
   boughtCount: number,
   investorTier3Discount = false,
@@ -225,15 +253,19 @@ export function computeShopPricing(
     beeCounts[b.type] += 1;
   }
 
+  const earlyBeeMult = getEarlyBeePriceMult(bees.length, priceMult);
+  const earlyHiveMult = getEarlyHivePriceMult(hiveCount, priceMult);
+  const earlyPointMult = getEarlySkillPointPriceMult(skillPointsBoughtHoney, priceMult);
+
   const beeCosts = {} as Record<BeeType, number>;
   for (const bt of BEE_TYPES) {
-    beeCosts[bt] = getBeeRecruitCost(bt, beeCounts[bt], priceMult);
+    beeCosts[bt] = getBeeRecruitCost(bt, beeCounts[bt], earlyBeeMult);
   }
 
   const hiveCosts = {} as Record<HiveType, ResourceCost>;
   const convertHiveCosts = {} as Record<HiveType, ResourceCost>;
   for (const ht of HIVE_TYPES) {
-    hiveCosts[ht] = getHiveBuildCost(ht, hiveCount, priceMult);
+    hiveCosts[ht] = getHiveBuildCost(ht, hiveCount, earlyHiveMult);
     convertHiveCosts[ht] = getHiveConvertCost(ht, hiveCount, priceMult);
   }
 
@@ -250,7 +282,7 @@ export function computeShopPricing(
     skillPointHoneyCost: getSkillPointHoneyCost(
       skillPointsBoughtHoney,
       maxInvestorTier >= 3,
-      priceMult,
+      earlyPointMult,
     ),
     skillPointIceCost: getSkillPointIceCost(skillPointsBoughtIce, priceMult),
     skillPointIceUnlocked: unlockedTech.has('unlock_ice_hive'),

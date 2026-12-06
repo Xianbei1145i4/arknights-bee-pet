@@ -6,6 +6,7 @@
  */
 
 import {
+  EQUIP_SPRITE_IDS,
   getAvatarSpriteId,
   getBeeEntitySpriteId,
   getFlowerSpriteId,
@@ -25,6 +26,7 @@ import type {
   HiveEntity,
   InvaderEntity,
   LostSoulsOrb,
+  NectarTreatEntity,
   NormalizedPos,
 } from '../shared/types';
 import { SpriteBank } from './sprites';
@@ -51,6 +53,7 @@ const BASE_AVATAR_SIZE = 72; // 24 * 3 exact pixel multiple
 const BASE_BONFIRE_SIZE = 72; // 24 * 3 exact pixel multiple
 const BASE_INVADER_SIZE = 84; // menacing Dark Spirit boss hornet
 const BASE_SOUL_ORB_SIZE = 52;
+const BASE_TREAT_SIZE = 44;
 
 const DEFAULT_AVATAR_POS: NormalizedPos = { x: 0.7, y: 0.86 };
 const DEFAULT_BONFIRE_POS: NormalizedPos = { x: 0.56, y: 0.86 };
@@ -84,6 +87,7 @@ const AVATAR_FALLBACK_META: Record<AvatarId, { name: string; title: string; acce
   shu: { name: '黍', title: '炎国岁兽农神', accent: '#45e6c8' },
   sakiko: { name: '丰川祥子', title: 'Oblivionis · 颂乐主宰', accent: '#e62952' },
   amiya: { name: '阿米娅', title: '罗德岛领袖', accent: '#2fa89c' },
+  morpheus: { name: '莫菲丝', title: '梦城堡主 · 塑灵术师', accent: '#a67cff' },
   custom: { name: '自定义博士', title: '自定义蜂场主', accent: '#f8e081' },
 };
 
@@ -158,6 +162,11 @@ export class DesktopWorld {
   private readonly soulOrbVisual: SoulOrbVisual = {
     wispTimer: 0.2,
   };
+  private treatSparkleTimer = 0.2;
+  private lastTreatNibbles = 0;
+  private lastTreatId: string | null = null;
+  private attractedBeeIds = new Set<string>();
+  private carltonEquipIds = new Set<string>();
 
   private hoveredTarget: HitTarget | null = null;
   private dragState: DragState | null = null;
@@ -453,6 +462,43 @@ export class DesktopWorld {
     return { x: base.x, y: base.y + bob };
   }
 
+  public getTreatScreenPos(treat: NectarTreatEntity): WorldPoint {
+    return this.normToScreen(treat.pos);
+  }
+
+  /**
+   * Computes a lively, unobstructed normalized desktop position near the player's
+   * hives and flowers for dropping a Desktop Nectar Treat from the Mini HUD.
+   */
+  public getSmartTreatDropPos(): NormalizedPos {
+    const snap = this.snapshot;
+    if (!snap || (snap.hives.length === 0 && snap.flowers.length === 0)) {
+      return { x: 0.62, y: 0.72 };
+    }
+    let sumX = 0;
+    let sumY = 0;
+    let count = 0;
+    for (const h of snap.hives) {
+      sumX += h.pos.x;
+      sumY += h.pos.y;
+      count++;
+    }
+    for (const f of snap.flowers) {
+      sumX += f.pos.x;
+      sumY += f.pos.y;
+      count++;
+    }
+    const cx = sumX / Math.max(1, count);
+    const cy = sumY / Math.max(1, count);
+    // Offset slightly upward/left with a gentle jitter so it lands in open flight space
+    const jx = (Math.random() - 0.5) * 0.14;
+    const jy = -0.08 + (Math.random() - 0.5) * 0.1;
+    return {
+      x: clamp(cx + jx, 0.12, 0.88),
+      y: clamp(cy + jy, 0.16, 0.82),
+    };
+  }
+
   public getAirdropScreenPos(airdrop: AirdropEntity): WorldPoint {
     const base = this.normToScreen(airdrop.pos);
     const bob = Math.sin(this.elapsed * 2.2) * 8 * this.getScale();
@@ -496,6 +542,39 @@ export class DesktopWorld {
 
     this.snapshot = next;
     this.sprites.preloadFromCatalog(next.catalog);
+
+    // Index all Carlton Doll equip instance IDs for O(1) lookup per bee frame
+    this.carltonEquipIds.clear();
+    if (Array.isArray(next.equipInventory)) {
+      for (const inst of next.equipInventory) {
+        if (inst.itemId === 'carlton_doll') {
+          this.carltonEquipIds.add(inst.id);
+        }
+      }
+    }
+
+    // Track Desktop Nectar Treat nibbles & compute up to 8 attracted swarming bees
+    const treat = next.nectarTreat ?? null;
+    if (!treat) {
+      this.lastTreatId = null;
+      this.lastTreatNibbles = 0;
+      this.attractedBeeIds.clear();
+    } else {
+      const treatPos = this.getTreatScreenPos(treat);
+      if (this.lastTreatId !== treat.id) {
+        this.lastTreatId = treat.id;
+        this.lastTreatNibbles = treat.nibbles;
+        this.rebuildAttractedBees(next, treatPos);
+      } else {
+        if (treat.nibbles > this.lastTreatNibbles) {
+          this.lastTreatNibbles = treat.nibbles;
+          this.vfx.spawnTreatNibble(treatPos.x, treatPos.y);
+        }
+        if (this.attractedBeeIds.size < 8) {
+          this.rebuildAttractedBees(next, treatPos);
+        }
+      }
+    }
 
     // Sync Dark Spirit Invader anchor on spawn
     const nextInvader = next.souls?.invader ?? null;
@@ -606,6 +685,24 @@ export class DesktopWorld {
     if (events.length > 0) {
       this.vfx.handleGameEvents(events, next, this.posResolver);
     }
+  }
+
+  private rebuildAttractedBees(snap: GameSnapshot, treatPos: WorldPoint): void {
+    const candidates = snap.bees
+      .filter((b) => b.hiveId !== null && b.frost < 100)
+      .map((b) => {
+        const vis = this.beeVisuals.get(b.id);
+        const hive = snap.hives.find((h) => h.id === b.hiveId);
+        const ref = vis?.initialized
+          ? { x: vis.x, y: vis.y }
+          : hive
+            ? this.getHiveScreenPos(hive)
+            : treatPos;
+        return { id: b.id, dist: Math.hypot(ref.x - treatPos.x, ref.y - treatPos.y) };
+      })
+      .sort((a, b) => a.dist - b.dist)
+      .slice(0, 8);
+    this.attractedBeeIds = new Set(candidates.map((c) => c.id));
   }
 
   private ensureHiveVisual(id: string): HiveVisual {
@@ -764,6 +861,16 @@ export class DesktopWorld {
       }
     }
 
+    // Update Desktop Nectar Treat sparkles
+    if (snap.nectarTreat && !snap.paused) {
+      this.treatSparkleTimer -= dt;
+      if (this.treatSparkleTimer <= 0) {
+        this.treatSparkleTimer = 0.24 + Math.random() * 0.2;
+        const tPos = this.getTreatScreenPos(snap.nectarTreat);
+        this.vfx.spawnFlowerPollen(tPos.x, tPos.y - 6 * scale, Math.random() < 0.65 ? '#fff099' : '#38d9c0');
+      }
+    }
+
     // Update hives ambient animations & FEVER note storm
     for (const hive of snap.hives) {
       const hv = this.ensureHiveVisual(hive.id);
@@ -886,6 +993,22 @@ export class DesktopWorld {
 
   private computeBeePosition(bee: BeeEntity, bv: BeeVisual, snap: GameSnapshot): WorldPoint {
     const scale = this.getScale();
+
+    // v2.1 Desktop Nectar Treat attraction: up to 8 active bees swarm & playfully nibble the candy!
+    if (snap.nectarTreat && bee.frost < 100 && this.attractedBeeIds.has(bee.id)) {
+      const treatPos = this.getTreatScreenPos(snap.nectarTreat);
+      const orbitSpeed = 2.4 + (hashString(bee.id) - 0.5) * 0.9;
+      const angle = this.elapsed * orbitSpeed + bv.bobPhase * 2;
+      const dip = Math.max(0, Math.sin(this.elapsed * 3.8 + bv.bobPhase));
+      const baseR = (26 + hashString(`${bee.id}:tr`) * 22) * scale;
+      const r = baseR * (1 - dip * 0.42);
+      const yLift = -10 * scale - Math.abs(Math.sin(this.elapsed * 5.2 + bv.bobPhase)) * 7 * scale;
+      return {
+        x: treatPos.x + Math.cos(angle) * r,
+        y: treatPos.y + Math.sin(angle) * r * 0.62 + yLift,
+      };
+    }
+
     const hive = snap.hives.find((h) => h.id === bee.hiveId);
     if (!hive) {
       return { x: this.width * 0.5, y: this.height * 0.5 };
@@ -1142,6 +1265,11 @@ export class DesktopWorld {
       const isHovered = showHover && this.hoveredTarget?.kind === 'bonfire';
       const isDragging = Boolean(this.dragState?.active && this.dragState.kind === 'bonfire');
       this.drawBonfire(ctx, bfPos, snap, isHovered, isDragging);
+    }
+
+    // 2c. Desktop Nectar Treat (golden candy pool on ground, bees swarm over it!)
+    if (snap.nectarTreat) {
+      this.drawNectarTreat(ctx, snap.nectarTreat, snap);
     }
 
     // 3. Standing Keeper Avatar (between hives and flying bees for natural foreground depth!)
@@ -1509,8 +1637,69 @@ export class DesktopWorld {
     ctx.restore();
   }
 
+  private drawNectarTreat(
+    ctx: CanvasRenderingContext2D,
+    treat: NectarTreatEntity,
+    snap: GameSnapshot,
+  ): void {
+    const scale = this.getScale();
+    const size = BASE_TREAT_SIZE * scale;
+    const pos = this.getTreatScreenPos(treat);
+    const pulse = 0.7 + 0.3 * Math.sin(this.elapsed * 4.4);
+    const totalMs = Math.max(1000, treat.expiresAt - treat.createdAt);
+    const remMs = Math.max(0, treat.expiresAt - snap.now);
+    const ratio = clamp(remMs / totalMs, 0, 1);
+    const remSec = Math.max(0, Math.ceil(remMs / 1000));
+    const bob = Math.sin(this.elapsed * 3.4) * 3 * scale;
+
+    ctx.save();
+    ctx.translate(Math.round(pos.x), Math.round(pos.y));
+
+    // Glowing golden honey pool beneath the candy
+    const poolGrad = ctx.createRadialGradient(0, 6 * scale, 4, 0, 6 * scale, size * 1.12);
+    poolGrad.addColorStop(0, `rgba(255, 224, 110, ${0.48 * pulse})`);
+    poolGrad.addColorStop(0.55, `rgba(248, 195, 65, ${0.24 * pulse})`);
+    poolGrad.addColorStop(1, 'rgba(56, 217, 192, 0)');
+    ctx.fillStyle = poolGrad;
+    ctx.beginPath();
+    ctx.ellipse(0, 6 * scale, size * 1.12, size * 0.56, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Countdown progress halo ring on ground
+    ctx.strokeStyle = 'rgba(248, 224, 129, 0.25)';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.arc(0, 0, size * 0.66, 0, Math.PI * 2);
+    ctx.stroke();
+
+    ctx.strokeStyle = '#f8e081';
+    ctx.lineWidth = 2.2;
+    ctx.beginPath();
+    ctx.arc(0, 0, size * 0.66, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * ratio);
+    ctx.stroke();
+
+    // Treat sprite gently bobbing
+    ctx.save();
+    ctx.translate(0, Math.round(bob));
+    const img = this.sprites.get(ICON_SPRITES.treatNectar);
+    if (img) {
+      this.sprites.drawSpriteCentered(ctx, img, size, size);
+    } else {
+      this.sprites.drawFallbackNectarTreat(ctx, size);
+    }
+    ctx.restore();
+
+    const label =
+      treat.nibbles > 0
+        ? `🍬 源石蜜糖 ${remSec}s · 围吃×${treat.nibbles}`
+        : `🍬 源石蜜糖 ${remSec}s · +40%速`;
+    this.drawCompactTag(ctx, 0, size * 0.72, label, '#f8e081', 'rgba(56, 217, 192, 0.65)', pos.x, pos.y);
+
+    ctx.restore();
+  }
+
   // =========================================================================
-  // Customizable Keeper Avatar Rendering (Doctor / Shu / Sakiko / Amiya / Custom)
+  // Customizable Keeper Avatar Rendering (Doctor / Shu / Sakiko / Amiya / Morpheus / Custom)
   // =========================================================================
 
   private drawAvatar(
@@ -1929,10 +2118,14 @@ export class DesktopWorld {
       if (feverReady) {
         subHint = '单击引爆 FEVER 狂潮 · 双击打开编队';
       } else if (hive.type === 'ice') {
+        const autoValve =
+          typeof stats?.autoDefrostTimer === 'number'
+            ? ` · 热阀${Math.max(1, Math.ceil(10 - stats.autoDefrostTimer))}s`
+            : '';
         subHint =
           hive.patCooldownSec > 0.1
-            ? `轻拍冷却 ${Math.ceil(hive.patCooldownSec)}s · 双击编队`
-            : '单击轻拍除霜 · 双击打开编队';
+            ? `轻拍冷却 ${Math.ceil(hive.patCooldownSec)}s${autoValve} · 双击编队`
+            : `单击轻拍除霜${autoValve} · 双击打开编队`;
       } else {
         subHint = snap.settings.layoutLocked
           ? '双击打开 4×3 编队终端'
@@ -2130,6 +2323,17 @@ export class DesktopWorld {
     const tintAlpha = isFrozen ? 0.36 : isChilled ? 0.26 + chillRatio * 0.24 : 0;
 
     ctx.save();
+    if (vis.petBounce > 0) {
+      const b = vis.petBounce;
+      const sx = 1 + Math.sin(b * Math.PI * 2) * 0.16 * b;
+      const sy = 1 - Math.sin(b * Math.PI * 2) * 0.14 * b;
+      ctx.scale(sx, sy);
+    } else if (vis.hitShake > 0) {
+      const h = vis.hitShake;
+      const sx = 1 - Math.sin(h * Math.PI * 3) * 0.12 * h;
+      const sy = 1 + Math.sin(h * Math.PI * 3) * 0.1 * h;
+      ctx.scale(sx, sy);
+    }
     if (vis.facingRight) {
       ctx.scale(-1, 1);
     }
@@ -2147,6 +2351,15 @@ export class DesktopWorld {
       this.sprites.drawFallbackBee(ctx, bee.type, size, flap);
     }
     ctx.restore();
+
+    // v2.1 Adorable Orbiting Translucent Violet Carlton Plushie (`carlton_doll`)!
+    const carltonCharge = stats?.carltonCharge ?? bee.carltonCharge ?? 0;
+    const wearingCarlton =
+      carltonCharge > 0 ||
+      (Array.isArray(bee.equipIds) && bee.equipIds.some((eid) => this.carltonEquipIds.has(eid)));
+    if (wearingCarlton) {
+      this.drawOrbitingCarlton(ctx, size, vis.bobPhase, carltonCharge);
+    }
 
     // Composite Crystalline Ice-Block Overlay when FROZEN
     if (isFrozen) {
@@ -2366,6 +2579,49 @@ export class DesktopWorld {
       default:
         break;
     }
+  }
+
+  private drawOrbitingCarlton(
+    ctx: CanvasRenderingContext2D,
+    beeSize: number,
+    phase: number,
+    charge: number,
+  ): void {
+    const angle = this.elapsed * 2.5 + phase;
+    const ox = Math.cos(angle) * beeSize * 0.68;
+    const oy = Math.sin(angle) * beeSize * 0.36 - beeSize * 0.22;
+    const dollSize = Math.max(14, Math.round(beeSize * 0.46));
+    const pct = clamp(charge / 100, 0, 1);
+
+    ctx.save();
+    ctx.translate(Math.round(ox), Math.round(oy));
+
+    // Soft dreamy lavender aura behind Carlton
+    const grad = ctx.createRadialGradient(0, 0, 2, 0, 0, dollSize * 0.88);
+    grad.addColorStop(0, `rgba(201, 179, 255, ${0.42 + pct * 0.3})`);
+    grad.addColorStop(1, 'rgba(166, 124, 255, 0)');
+    ctx.fillStyle = grad;
+    ctx.beginPath();
+    ctx.arc(0, 0, dollSize * 0.88, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Frost absorption charge arc around Carlton (0..100 -> burst!)
+    if (pct > 0.02) {
+      ctx.strokeStyle = pct > 0.75 ? '#fff2c2' : '#c9b3ff';
+      ctx.lineWidth = 1.8;
+      ctx.beginPath();
+      ctx.arc(0, 0, dollSize * 0.64, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * pct);
+      ctx.stroke();
+    }
+
+    ctx.globalAlpha = 0.88;
+    const carltonImg = this.sprites.get(EQUIP_SPRITE_IDS.carlton_doll);
+    if (carltonImg) {
+      this.sprites.drawSpriteCentered(ctx, carltonImg, dollSize, dollSize);
+    } else {
+      this.sprites.drawFallbackCarlton(ctx, dollSize);
+    }
+    ctx.restore();
   }
 
   // =========================================================================

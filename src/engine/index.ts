@@ -31,6 +31,8 @@ import {
   type IGameEngine,
   type InvaderEntity,
   type LostSoulsOrb,
+  type MissionId,
+  type NectarTreatEntity,
   type NormalizedPos,
   type OfflineReport,
   type PrtsLogEntry,
@@ -44,6 +46,10 @@ import {
   AIRDROP_LIFETIME_SEC,
   AIRDROP_MAX_INTERVAL_SEC,
   AIRDROP_MIN_INTERVAL_SEC,
+  AUTO_DEFROST_IMMUNITY_SEC,
+  AUTO_DEFROST_INTERVAL_SEC,
+  AUTO_DEFROST_MAX_BEES,
+  AUTO_DEFROST_REDUCTION,
   AVATAR_CHEER_COOLDOWN_SEC,
   AVATAR_DEFAULT_POS,
   AVATAR_IDS,
@@ -57,6 +63,8 @@ import {
   BONFIRE_KINDLE_FUEL,
   BONFIRE_LIT_DURATION_SEC,
   BONFIRE_WARM_THRESHOLD,
+  CARLTON_REVIVE_HIVE_THAW,
+  CARLTON_REVIVE_YIELD_MULT,
   DEFAULT_FLOWER_POSITIONS,
   DEFAULT_HIVE_POSITIONS,
   DIFFICULTY_MODES,
@@ -87,6 +95,10 @@ import {
   LOST_SOULS_MIN_KEEP_HONEY,
   LOST_SOULS_STEAL_RATIO,
   LOST_SOULS_VENGEANCE_BONUS,
+  MANUAL_DEFROST_5_COOLDOWN_SEC,
+  MANUAL_DEFROST_5_IMMUNITY_SEC,
+  MANUAL_DEFROST_5_MAX_BEES,
+  MANUAL_DEFROST_5_REDUCTION,
   MANUAL_THAW_BASE,
   MANUAL_THAW_COATING,
   MANUAL_THAW_IMMUNITY_SEC,
@@ -94,6 +106,11 @@ import {
   MAX_EQUIP_INVENTORY,
   MAX_RECENT_LOGS,
   MAX_STORED_FREE_REFRESHES,
+  NECTAR_TREAT_COOLDOWN_SEC,
+  NECTAR_TREAT_DURATION_SEC,
+  NECTAR_TREAT_MAX_NIBBLES,
+  NECTAR_TREAT_NIBBLE_INTERVAL_SEC,
+  NECTAR_TREAT_NIBBLE_POLLEN,
   NON_ICE_THAW_PER_SEC,
   OFFLINE_EFFICIENCY,
   OFFLINE_FROST_CAP,
@@ -120,8 +137,11 @@ import {
   BONFIRE_LOW_LINE,
   BONFIRE_OUT_LINE,
   BOOT_LOG_LINE,
+  CARLTON_REVIVE_LINE,
   CHILLED_LINES,
   CUCUMBER_MORTIS_LINE,
+  DEFROST_5_AUTO_LINE,
+  DEFROST_5_MANUAL_LINE,
   ENEMY_FELLED_LINE,
   ESTUS_DRINK_LINE,
   FEVER_TIER1_START_LINE,
@@ -136,6 +156,7 @@ import {
   MIRACLE_EQUIP_LINE,
   MIRACLE_HONEY_LINE,
   MIRACLE_SKILL_POINT_LINE,
+  NECTAR_TREAT_DROP_LINE,
   NG_PLUS_ASCEND_LINE,
   PET_LINES_BY_TYPE,
   SOULS_GROUND_MESSAGES,
@@ -159,12 +180,17 @@ import {
   rollEquipCrateChoices,
 } from './equipment';
 import {
+  MISSION_DEF_MAP,
+  computeMissions,
+} from './missions';
+import {
   canAfford,
   canUnlockTech,
   computeShopPricing,
   getBeeDismissRefund,
   getDifficultyMultipliers,
   getDraftOfferCost,
+  getEarlyBeePriceMult,
   getEffectiveStacks,
   getHiveCap,
   getMissingResourceError,
@@ -183,6 +209,7 @@ import {
 
 export * from './catalog';
 export * from './equipment';
+export * from './missions';
 export * from './pricing';
 export * from './synergy';
 
@@ -213,6 +240,9 @@ const DEFAULT_SETTINGS: DesktopSettings = {
   customAvatarName: '自定义博士',
   avatarPos: { ...AVATAR_DEFAULT_POS },
   showAvatar: true,
+  soundEnabled: true,
+  soundVolume: 0.45,
+  cozyFloatingText: true,
 };
 
 const DEFAULT_STATS: GameStats = {
@@ -230,6 +260,9 @@ const DEFAULT_STATS: GameStats = {
   totalEquipMerges: 0,
   totalFeverTriggers: 0,
   totalCratesOpened: 0,
+  totalTreatsDropped: 0,
+  totalDefrostPulses: 0,
+  hasSwitchedAvatar: false,
 };
 
 function clamp(v: number, min: number, max: number): number {
@@ -297,6 +330,8 @@ export function createDefaultSave(now = Date.now()): GameSaveData {
         fever: 0,
         feverActiveUntil: 0,
         aegirWaveTimer: 0,
+        autoDefrostTimer: 0,
+        defrost5CooldownUntil: 0,
       },
     ],
     bees: [
@@ -311,6 +346,7 @@ export function createDefaultSave(now = Date.now()): GameSaveData {
         assaultStacks: 0,
         ammoCharge: 0,
         hammerMomentum: 0,
+        carltonCharge: 0,
         hiveId: 'hive-1',
         slotIndex: 0,
         frost: 0,
@@ -332,6 +368,7 @@ export function createDefaultSave(now = Date.now()): GameSaveData {
         assaultStacks: 0,
         ammoCharge: 0,
         hammerMomentum: 0,
+        carltonCharge: 0,
         hiveId: 'hive-1',
         slotIndex: 1,
         frost: 0,
@@ -359,6 +396,7 @@ export function createDefaultSave(now = Date.now()): GameSaveData {
     pendingEquipChoices: null,
     cratePullCount: 0,
     souls: createDefaultSoulsState(now, () => 0.5),
+    claimedMissions: [],
   };
 }
 
@@ -396,6 +434,10 @@ export class GameEngine implements IGameEngine {
   private rng: () => number;
   private paused = false;
   private airdrop: AirdropEntity | null = null;
+  private nectarTreat: NectarTreatEntity | null = null;
+  private nectarTreatCooldownUntil = 0;
+  private nextTreatNibbleSec = 0;
+  private avatarInteracted = false;
   private offlineReport: OfflineReport | null = null;
   private recentLogs: PrtsLogEntry[] = [];
   private hiveBloomTimers = new Map<string, number>();
@@ -467,6 +509,8 @@ export class GameEngine implements IGameEngine {
               fever: clamp(safeNonNegative(h.fever), 0, FEVER_MAX),
               feverActiveUntil: safeNonNegative(h.feverActiveUntil),
               aegirWaveTimer: safeNonNegative(h.aegirWaveTimer),
+              autoDefrostTimer: clamp(safeNonNegative(h.autoDefrostTimer), 0, AUTO_DEFROST_INTERVAL_SEC),
+              defrost5CooldownUntil: safeNonNegative(h.defrost5CooldownUntil),
             };
           })
         : defaults.hives;
@@ -567,6 +611,7 @@ export class GameEngine implements IGameEngine {
         assaultStacks: clamp(Math.floor(safeNonNegative(b.assaultStacks)), 0, 20),
         ammoCharge: clamp(safeNonNegative(b.ammoCharge), 0, 4),
         hammerMomentum: clamp(Math.floor(safeNonNegative(b.hammerMomentum)), 0, 10),
+        carltonCharge: clamp(safeNonNegative(b.carltonCharge), 0, 100),
         hiveId,
         slotIndex,
         frost: clamp(safeNonNegative(b.frost), 0, FREEZE_THRESHOLD),
@@ -618,6 +663,21 @@ export class GameEngine implements IGameEngine {
         typeof rawSettings.showAvatar === 'boolean'
           ? rawSettings.showAvatar
           : DEFAULT_SETTINGS.showAvatar,
+      soundEnabled:
+        typeof rawSettings.soundEnabled === 'boolean'
+          ? rawSettings.soundEnabled
+          : DEFAULT_SETTINGS.soundEnabled,
+      soundVolume: clamp(
+        typeof rawSettings.soundVolume === 'number' && Number.isFinite(rawSettings.soundVolume)
+          ? rawSettings.soundVolume
+          : DEFAULT_SETTINGS.soundVolume,
+        0,
+        1,
+      ),
+      cozyFloatingText:
+        typeof rawSettings.cozyFloatingText === 'boolean'
+          ? rawSettings.cozyFloatingText
+          : DEFAULT_SETTINGS.cozyFloatingText,
       petScale: clamp(
         typeof rawSettings.petScale === 'number' && Number.isFinite(rawSettings.petScale)
           ? rawSettings.petScale
@@ -728,6 +788,11 @@ export class GameEngine implements IGameEngine {
       pendingEquipChoices,
       cratePullCount: Math.floor(safeNonNegative(cloned.cratePullCount)),
       souls,
+      claimedMissions: Array.isArray(cloned.claimedMissions)
+        ? Array.from(
+            new Set(cloned.claimedMissions.filter((id): id is MissionId => id in MISSION_DEF_MAP)),
+          )
+        : [],
     };
   }
 
@@ -793,7 +858,7 @@ export class GameEngine implements IGameEngine {
   }
 
   private repriceUnpurchasedDraftOffers(): void {
-    const priceMult = this.getCurrentPriceMult();
+    const priceMult = getEarlyBeePriceMult(this.state.bees.length, this.getCurrentPriceMult());
     for (const offer of this.state.draftOffers ?? []) {
       if (offer.purchased) continue;
       const ownedOfType = this.state.bees.filter((b) => b.type === offer.beeType).length;
@@ -832,7 +897,7 @@ export class GameEngine implements IGameEngine {
   ): DraftOffer {
     const unlockedBees = this.getUnlockedBeeTypes(unlocked);
     const aveUnlocked = unlocked.has('avemujica_protocol');
-    const priceMult = this.getCurrentPriceMult();
+    const priceMult = getEarlyBeePriceMult(this.state.bees.length, this.getCurrentPriceMult());
 
     const ownedMembers = new Set<AveMujicaMemberId>();
     for (const b of this.state.bees) {
@@ -992,6 +1057,8 @@ export class GameEngine implements IGameEngine {
 
   private computeCurrentWorld() {
     const unlockedTechSet = this.getUnlockedTechSet();
+    const treatActive =
+      this.nectarTreat !== null && this.nectarTreat.expiresAt > this.currentNow;
     return computeWorldStats(
       this.state.hives,
       this.state.bees,
@@ -1002,7 +1069,75 @@ export class GameEngine implements IGameEngine {
       this.hiveBloomTimers,
       this.hiveFeverTiers,
       this.getSoulsState(),
+      treatActive,
     );
+  }
+
+  private getClaimedMissionsSet(): Set<MissionId> {
+    if (!this.state.claimedMissions) this.state.claimedMissions = [];
+    return new Set(this.state.claimedMissions);
+  }
+
+  private computeCurrentMissions(world: ReturnType<GameEngine['computeCurrentWorld']>) {
+    return computeMissions({
+      hives: this.state.hives,
+      bees: this.state.bees,
+      flowers: this.state.flowers,
+      unlockedTech: this.state.unlockedTech,
+      settings: this.state.settings,
+      stats: this.state.stats,
+      souls: this.getSoulsState(),
+      computedHives: world.computedHives,
+      claimedMissions: this.getClaimedMissionsSet(),
+      avatarInteracted: this.avatarInteracted,
+    });
+  }
+
+  private applyDefrost5ToHive(
+    hive: HiveEntity,
+    maxBees: number,
+    reduction: number,
+    immunitySec: number,
+    auto: boolean,
+    now: number,
+    events: GameEvent[],
+  ): number {
+    const coldBees = this.state.bees
+      .filter((b) => b.hiveId === hive.id && b.frost > 0)
+      .sort((a, b) => b.frost - a.frost)
+      .slice(0, maxBees);
+
+    if (auto && coldBees.length === 0) {
+      return 0;
+    }
+
+    const beeIds: string[] = [];
+    let thawedCount = 0;
+    for (const bee of coldBees) {
+      const wasFrozen = bee.frost >= FREEZE_THRESHOLD;
+      bee.frost = Math.max(0, bee.frost - reduction);
+      bee.warmImmunitySec = Math.max(bee.warmImmunitySec, immunitySec);
+      if (wasFrozen && bee.frost < FREEZE_THRESHOLD) {
+        bee.frozenDurationSec = 0;
+        this.state.stats.totalThaws += 1;
+        thawedCount += 1;
+      }
+      beeIds.push(bee.id);
+    }
+
+    const line = auto ? DEFROST_5_AUTO_LINE : DEFROST_5_MANUAL_LINE;
+    events.push({
+      type: 'DEFROST_5_BURST',
+      hiveId: hive.id,
+      beeIds,
+      thawedCount,
+      auto,
+      line,
+    });
+    if (!auto || thawedCount > 0) {
+      this.pushLog('info', line, now);
+    }
+    return beeIds.length;
   }
 
   getSnapshot(): GameSnapshot {
@@ -1068,6 +1203,10 @@ export class GameEngine implements IGameEngine {
           ? { ...souls.lostSouls, pos: { ...souls.lostSouls.pos } }
           : null,
       },
+      missions: this.computeCurrentMissions(world),
+      nectarTreat: this.nectarTreat
+        ? { ...this.nectarTreat, pos: { ...this.nectarTreat.pos } }
+        : null,
       rates: { ...world.rates },
       computedHives: world.computedHives,
       computedBees: world.computedBees,
@@ -1132,6 +1271,12 @@ export class GameEngine implements IGameEngine {
         hive.feverActiveUntil = 0;
         this.hiveFeverTiers.delete(hive.id);
       }
+      if (hive.defrost5CooldownUntil && hive.defrost5CooldownUntil <= now) {
+        hive.defrost5CooldownUntil = 0;
+      }
+    }
+    if (this.nectarTreatCooldownUntil > 0 && this.nectarTreatCooldownUntil <= now) {
+      this.nectarTreatCooldownUntil = 0;
     }
     for (const [id, t] of this.hiveBloomTimers.entries()) {
       if (t - dtSec <= 0) this.hiveBloomTimers.delete(id);
@@ -1204,6 +1349,54 @@ export class GameEngine implements IGameEngine {
 
       if (netFrost !== 0) {
         bee.frost = clamp(bee.frost + netFrost * dtSec, 0, FREEZE_THRESHOLD);
+      }
+
+      // v2.1 Morpheus Carlton Doll 90% frost transfer & 100-charge shatter-revive burst!
+      const carltonRate = world.carltonFrostTransferByBee[bee.id] ?? 0;
+      if (hive && carltonRate > 0) {
+        bee.carltonCharge = (bee.carltonCharge ?? 0) + carltonRate * dtSec;
+        if (bee.carltonCharge >= 100) {
+          bee.carltonCharge = 0;
+          const flower = bee.targetFlowerId ? flowerById.get(bee.targetFlowerId) ?? null : null;
+          const baseY = computeTripYield({
+            bee,
+            hive,
+            hiveBeeCount: world.computedHives[hive.id]?.beeCount ?? 1,
+            beeStats,
+            flower,
+            flowerCount: this.state.flowers.length,
+            unlockedTech: unlockedTechSet,
+            hiveBloomActive: (this.hiveBloomTimers.get(hive.id) ?? 0) > 0,
+            hiveMeta,
+            mode: { kind: 'roll', rng: this.rng },
+          });
+          const honeyBonus = Math.max(50, Math.round(baseY.honey * CARLTON_REVIVE_YIELD_MULT));
+          const iceBonus = baseY.iceHoney * CARLTON_REVIVE_YIELD_MULT;
+          this.state.currencies.honey += honeyBonus;
+          this.state.currencies.iceHoney += iceBonus;
+          this.state.stats.totalHoneyEarned += honeyBonus;
+          this.state.stats.totalIceHoneyEarned += iceBonus;
+
+          for (const mate of this.state.bees) {
+            if (mate.hiveId !== hive.id || mate.frost <= 0) continue;
+            const wasFrozen = mate.frost >= FREEZE_THRESHOLD;
+            mate.frost = Math.max(0, mate.frost - CARLTON_REVIVE_HIVE_THAW);
+            if (wasFrozen && mate.frost < FREEZE_THRESHOLD) {
+              mate.frozenDurationSec = 0;
+              this.state.stats.totalThaws += 1;
+            }
+          }
+
+          events.push({
+            type: 'CARLTON_REVIVE',
+            beeId: bee.id,
+            hiveId: hive.id,
+            honeyBonus,
+            frostCleared: CARLTON_REVIVE_HIVE_THAW,
+            line: CARLTON_REVIVE_LINE,
+          });
+          this.pushLog('celebrate', CARLTON_REVIVE_LINE, now);
+        }
       }
 
       if (hive && hive.type === 'ice' && hiveMeta) {
@@ -1704,7 +1897,50 @@ export class GameEngine implements IGameEngine {
       }
     }
 
-    // 3. Aegir (6) 12s Synchronized Tidal Wave Harvest
+    // 3. v2.1 Ice Hive 10s Auto Thermal Defrost-5 Valve & Desktop Nectar Treat Nibbles
+    for (const hive of this.state.hives) {
+      if (hive.type !== 'ice') {
+        hive.autoDefrostTimer = 0;
+        continue;
+      }
+      hive.autoDefrostTimer = (hive.autoDefrostTimer ?? 0) + dtSec;
+      if (hive.autoDefrostTimer >= AUTO_DEFROST_INTERVAL_SEC) {
+        hive.autoDefrostTimer -= AUTO_DEFROST_INTERVAL_SEC;
+        this.applyDefrost5ToHive(
+          hive,
+          AUTO_DEFROST_MAX_BEES,
+          AUTO_DEFROST_REDUCTION,
+          AUTO_DEFROST_IMMUNITY_SEC,
+          true,
+          now,
+          events,
+        );
+      }
+    }
+
+    if (this.nectarTreat !== null) {
+      if (now >= this.nectarTreat.expiresAt) {
+        this.nectarTreat = null;
+      } else if (this.nectarTreat.nibbles < NECTAR_TREAT_MAX_NIBBLES) {
+        this.nextTreatNibbleSec -= dtSec;
+        if (this.nextTreatNibbleSec <= 0) {
+          this.nextTreatNibbleSec += NECTAR_TREAT_NIBBLE_INTERVAL_SEC;
+          const hasActiveBee = this.state.bees.some(
+            (b) => b.hiveId !== null && b.frost < FREEZE_THRESHOLD,
+          );
+          if (hasActiveBee) {
+            this.nectarTreat.nibbles += 1;
+            const nibbleHoney = Math.max(4, Math.round(world.rates.honeyPerSec * 0.55));
+            this.state.currencies.honey += nibbleHoney;
+            this.state.currencies.pollen += NECTAR_TREAT_NIBBLE_POLLEN;
+            this.state.stats.totalHoneyEarned += nibbleHoney;
+            this.state.stats.totalPollenEarned += NECTAR_TREAT_NIBBLE_POLLEN;
+          }
+        }
+      }
+    }
+
+    // 4. Aegir (6) 12s Synchronized Tidal Wave Harvest
     for (const hive of this.state.hives) {
       const hiveMeta = world.hiveMeta[hive.id];
       if (!hiveMeta || hiveMeta.coreTiers.aegir < 2) {
@@ -2146,6 +2382,7 @@ export class GameEngine implements IGameEngine {
           assaultStacks: 0,
           ammoCharge: 0,
           hammerMomentum: 0,
+          carltonCharge: 0,
           hiveId: null,
           slotIndex: null,
           frost: 0,
@@ -2220,6 +2457,7 @@ export class GameEngine implements IGameEngine {
           assaultStacks: 0,
           ammoCharge: 0,
           hammerMomentum: 0,
+          carltonCharge: 0,
           hiveId: null,
           slotIndex: null,
           frost: 0,
@@ -2426,7 +2664,7 @@ export class GameEngine implements IGameEngine {
 
         const spec = resolveMergeResult(instA, instB);
         if (!spec) {
-          return fail('这两件装备无法合成（需 2 件相同基础装，或符合 4 大神话配方）');
+          return fail('这两件装备无法合成（需 2 件相同基础装，或符合 5 大神话配方）');
         }
 
         // Auto-unequip from any bees carrying ingredients
@@ -2505,7 +2743,8 @@ export class GameEngine implements IGameEngine {
         }
         const bee = this.state.bees[idx];
         const countOfType = this.state.bees.filter((b) => b.type === bee.type).length;
-        const refund = getBeeDismissRefund(bee.type, countOfType, pricing.difficultyPriceMult);
+        const refundMult = getEarlyBeePriceMult(this.state.bees.length, pricing.difficultyPriceMult);
+        const refund = getBeeDismissRefund(bee.type, countOfType, refundMult);
         // Equipped items remain safely in master equipInventory!
         this.state.bees.splice(idx, 1);
         this.state.currencies.honey += refund;
@@ -2558,6 +2797,8 @@ export class GameEngine implements IGameEngine {
           fever: 0,
           feverActiveUntil: 0,
           aegirWaveTimer: 0,
+          autoDefrostTimer: 0,
+          defrost5CooldownUntil: 0,
         };
         this.state.hives.push(newHive);
         this.state.selectedHiveId = newHive.id;
@@ -3029,6 +3270,7 @@ export class GameEngine implements IGameEngine {
       }
 
       case 'INTERACT_AVATAR': {
+        this.avatarInteracted = true;
         const avatarId = this.state.settings.avatarId;
         const avatarEntry = GAME_CATALOG.avatars[avatarId] ?? GAME_CATALOG.avatars.doctor;
         const text = pickLine(avatarEntry.chatter, this.rng);
@@ -3287,8 +3529,137 @@ export class GameEngine implements IGameEngine {
         return { ok: true, snapshot: this.getSnapshot(), events };
       }
 
+      // ============================================================
+      // v2.1 PRTS Guided Missions, Ice Hive Defrost-5 & Desktop Nectar Treat
+      // ============================================================
+      case 'CLAIM_MISSION': {
+        const def = MISSION_DEF_MAP[action.missionId];
+        if (!def) return fail('未知 PRTS 任务编号');
+        const missions = this.computeCurrentMissions(world);
+        const state = missions.find((m) => m.id === action.missionId);
+        if (!state || !state.completed) {
+          return fail('该见习作战指令尚未达成完成条件');
+        }
+        if (state.claimed) {
+          return fail('该任务奖励已领取');
+        }
+
+        if (!this.state.claimedMissions) this.state.claimedMissions = [];
+        this.state.claimedMissions.push(action.missionId);
+
+        const rw = def.reward;
+        if (rw.honey) {
+          this.state.currencies.honey += rw.honey;
+          this.state.stats.totalHoneyEarned += rw.honey;
+        }
+        if (rw.pollen) {
+          this.state.currencies.pollen += rw.pollen;
+          this.state.stats.totalPollenEarned += rw.pollen;
+        }
+        if (rw.iceHoney) {
+          this.state.currencies.iceHoney += rw.iceHoney;
+          this.state.stats.totalIceHoneyEarned += rw.iceHoney;
+        }
+        if (rw.skillPoints) {
+          this.state.currencies.skillPoints += rw.skillPoints;
+        }
+        if (rw.freeRefreshes) {
+          this.state.freeRefreshes = (this.state.freeRefreshes ?? 0) + rw.freeRefreshes;
+        }
+        if (rw.grantBaseEquip && this.getEquipInventory().length < MAX_EQUIP_INVENTORY) {
+          const drop = createRandomBaseEquip(this.nextId('equip'), ts, this.rng);
+          this.getEquipInventory().push(drop);
+          events.push({
+            type: 'equip_drop',
+            instance: { ...drop },
+            source: 'crate',
+            line: `任务奖励：获得「${GAME_CATALOG.equips[drop.itemId].name}」！`,
+          });
+        }
+        if (rw.grantCucumber && this.getEquipInventory().length < MAX_EQUIP_INVENTORY) {
+          const cuc: EquipInstance = {
+            id: this.nextId('equip'),
+            itemId: 'cucumber_mortis',
+            tier: 'consumable',
+            acquiredAt: ts,
+          };
+          this.getEquipInventory().push(cuc);
+          events.push({
+            type: 'equip_drop',
+            instance: { ...cuc },
+            source: 'crate',
+            line: '任务奖励：获得「睦头人的黄瓜」！',
+          });
+        }
+
+        const line = `PRTS 任务完成：「${def.title}」奖励已发放（${def.rewardText}）！`;
+        events.push({
+          type: 'MISSION_CLAIMED',
+          missionId: def.id,
+          title: def.title,
+          rewardText: def.rewardText,
+          line,
+        });
+        this.pushLog('celebrate', line, ts);
+        return { ok: true, snapshot: this.getSnapshot(), events };
+      }
+
+      case 'TRIGGER_DEFROST_5': {
+        const hive = this.state.hives.find((h) => h.id === action.hiveId);
+        if (!hive) return fail('未找到指定蜂箱');
+        if (hive.type !== 'ice') {
+          return fail('仅谢拉格冰蜂巢配备 10 秒脉冲解冻热阀');
+        }
+        const cdUntil = hive.defrost5CooldownUntil ?? 0;
+        if (cdUntil > ts) {
+          const rem = Math.ceil((cdUntil - ts) / 1000);
+          return fail(`脉冲解冻冷却中（剩余 ${rem} 秒）`);
+        }
+
+        hive.defrost5CooldownUntil = ts + MANUAL_DEFROST_5_COOLDOWN_SEC * 1000;
+        this.state.stats.totalDefrostPulses = (this.state.stats.totalDefrostPulses ?? 0) + 1;
+
+        this.applyDefrost5ToHive(
+          hive,
+          MANUAL_DEFROST_5_MAX_BEES,
+          MANUAL_DEFROST_5_REDUCTION,
+          MANUAL_DEFROST_5_IMMUNITY_SEC,
+          false,
+          ts,
+          events,
+        );
+        return { ok: true, snapshot: this.getSnapshot(), events };
+      }
+
+      case 'DROP_NECTAR_TREAT': {
+        if (this.nectarTreatCooldownUntil > ts) {
+          const rem = Math.ceil((this.nectarTreatCooldownUntil - ts) / 1000);
+          return fail(`源石蜜糖冷却中（剩余 ${rem} 秒）`);
+        }
+        const treat: NectarTreatEntity = {
+          id: this.nextId('treat'),
+          pos: clampPos(action.pos),
+          createdAt: ts,
+          expiresAt: ts + NECTAR_TREAT_DURATION_SEC * 1000,
+          nibbles: 0,
+        };
+        this.nectarTreat = treat;
+        this.nectarTreatCooldownUntil = ts + NECTAR_TREAT_COOLDOWN_SEC * 1000;
+        this.nextTreatNibbleSec = NECTAR_TREAT_NIBBLE_INTERVAL_SEC;
+        this.state.stats.totalTreatsDropped = (this.state.stats.totalTreatsDropped ?? 0) + 1;
+
+        events.push({
+          type: 'NECTAR_TREAT_DROP',
+          treat: { ...treat, pos: { ...treat.pos } },
+          line: NECTAR_TREAT_DROP_LINE,
+        });
+        this.pushLog('info', NECTAR_TREAT_DROP_LINE, ts);
+        return { ok: true, snapshot: this.getSnapshot(), events };
+      }
+
       case 'UPDATE_SETTINGS': {
         const patch = action.patch;
+        const prevAvatarId = this.state.settings.avatarId;
         const nextSettings: DesktopSettings = {
           ...this.state.settings,
           ...patch,
@@ -3300,8 +3671,19 @@ export class GameEngine implements IGameEngine {
             2.0,
           );
         }
-        if (patch.avatarId !== undefined && !AVATAR_IDS.includes(patch.avatarId)) {
-          nextSettings.avatarId = this.state.settings.avatarId;
+        if (patch.soundVolume !== undefined) {
+          nextSettings.soundVolume = clamp(
+            Number.isFinite(patch.soundVolume) ? patch.soundVolume : 0.45,
+            0,
+            1,
+          );
+        }
+        if (patch.avatarId !== undefined) {
+          if (!AVATAR_IDS.includes(patch.avatarId)) {
+            nextSettings.avatarId = this.state.settings.avatarId;
+          } else if (patch.avatarId !== prevAvatarId) {
+            this.state.stats.hasSwitchedAvatar = true;
+          }
         }
         if (patch.customAvatarDataUrl !== undefined) {
           nextSettings.customAvatarDataUrl =
@@ -3336,6 +3718,10 @@ export class GameEngine implements IGameEngine {
         this.state.draftOffers = this.generateDraftBatch();
         this.paused = false;
         this.airdrop = null;
+        this.nectarTreat = null;
+        this.nectarTreatCooldownUntil = 0;
+        this.nextTreatNibbleSec = 0;
+        this.avatarInteracted = false;
         this.offlineReport = null;
         this.hiveBloomTimers.clear();
         this.hiveFeverTiers.clear();
@@ -3347,7 +3733,7 @@ export class GameEngine implements IGameEngine {
         this.nextIdSeq = 20;
         this.nextAirdropSec = this.rollAirdropInterval();
         this.nextChatterSec = 45 + this.rng() * 30;
-        this.pushLog('info', '档案已重置——欢迎重新开启罗德岛桌面养蜂计划 v2.0！', ts);
+        this.pushLog('info', '档案已重置——欢迎重新开启罗德岛桌面养蜂计划 v2.1！', ts);
         return { ok: true, snapshot: this.getSnapshot(), events };
       }
 
@@ -3404,9 +3790,18 @@ export class GameEngine implements IGameEngine {
       souls.totalSoulsLost += souls.lostSouls.honeyAmount;
       souls.lostSouls = null;
     }
+    if (this.nectarTreat && this.nectarTreat.expiresAt <= this.currentNow) {
+      this.nectarTreat = null;
+    }
+    if (this.nectarTreatCooldownUntil > 0 && this.nectarTreatCooldownUntil <= this.currentNow) {
+      this.nectarTreatCooldownUntil = 0;
+    }
     for (const hive of this.state.hives) {
       hive.heatPulseCooldownSec = Math.max(0, hive.heatPulseCooldownSec - cappedSec);
       hive.patCooldownSec = Math.max(0, hive.patCooldownSec - cappedSec);
+      if (hive.defrost5CooldownUntil && hive.defrost5CooldownUntil <= this.currentNow) {
+        hive.defrost5CooldownUntil = 0;
+      }
       if (hive.feverActiveUntil > 0 && hive.feverActiveUntil <= this.currentNow) {
         hive.feverActiveUntil = 0;
         this.hiveFeverTiers.delete(hive.id);

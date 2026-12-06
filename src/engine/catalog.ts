@@ -26,11 +26,35 @@ import {
 export { SAVE_VERSION };
 
 export const BASE_HIVE_CAP = 2;
-export const BASE_ICE_FROST_PER_SEC = 6.0;
+export const BASE_ICE_FROST_PER_SEC = 2.7; // v2.1 gentler Ice Hive base frost rate (§9.1)
 export const NON_ICE_THAW_PER_SEC = 12.0;
 export const CHILL_THRESHOLD = 50;
 export const FREEZE_THRESHOLD = 100;
 export const CHILLED_SPEED_FACTOR = 0.7;
+
+// v2.1 Ice Hive 10s Auto & Manual Defrost-5 Valve constants (§9.1)
+export const AUTO_DEFROST_INTERVAL_SEC = 10.0;
+export const AUTO_DEFROST_MAX_BEES = 5;
+export const AUTO_DEFROST_REDUCTION = 35;
+export const AUTO_DEFROST_IMMUNITY_SEC = 3.0;
+export const MANUAL_DEFROST_5_COOLDOWN_SEC = 10.0;
+export const MANUAL_DEFROST_5_MAX_BEES = 5;
+export const MANUAL_DEFROST_5_REDUCTION = 45;
+export const MANUAL_DEFROST_5_IMMUNITY_SEC = 5.0;
+
+// v2.1 Desktop Nectar Treat constants (§9.3)
+export const NECTAR_TREAT_DURATION_SEC = 15.0;
+export const NECTAR_TREAT_COOLDOWN_SEC = 20.0;
+export const NECTAR_TREAT_SPEED_ADD = 0.4;
+export const NECTAR_TREAT_MAX_ATTRACTED = 8;
+export const NECTAR_TREAT_MAX_NIBBLES = 15;
+export const NECTAR_TREAT_NIBBLE_INTERVAL_SEC = 0.9;
+export const NECTAR_TREAT_NIBBLE_POLLEN = 2;
+
+// v2.1 Morpheus Carlton Doll constants (§9.5)
+export const CARLTON_FROST_TRANSFER_RATIO = 0.9;
+export const CARLTON_REVIVE_YIELD_MULT = 3.5;
+export const CARLTON_REVIVE_HIVE_THAW = 20;
 
 export const MANUAL_THAW_BASE = 40;
 export const MANUAL_THAW_COATING = 60;
@@ -313,6 +337,7 @@ export const COMBO_EQUIP_IDS: EquipItemId[] = [
   'molten_shield',
   'radiant_scope',
   'gravity_piano',
+  'carlton_doll',
 ];
 
 export const CONSUMABLE_EQUIP_IDS: EquipItemId[] = [
@@ -321,7 +346,7 @@ export const CONSUMABLE_EQUIP_IDS: EquipItemId[] = [
   'cucumber_mortis',
 ];
 
-export const AVATAR_IDS: AvatarId[] = ['doctor', 'shu', 'sakiko', 'amiya', 'custom'];
+export const AVATAR_IDS: AvatarId[] = ['doctor', 'shu', 'sakiko', 'amiya', 'morpheus', 'custom'];
 
 export const GAME_CATALOG: GameCatalog = {
   bees: {
@@ -1200,6 +1225,18 @@ export const GAME_CATALOG: GameCatalog = {
       mergeableToAdvanced: false,
       dismantleHoney: 240,
     },
+    carlton_doll: {
+      id: 'carlton_doll',
+      name: '梦境卡尔顿玩偶',
+      tier: 'combo',
+      isConsumable: false,
+      description:
+        '【梦境神话】全产 +30%、花粉 +40%；替穿戴者转移 90% 寒冷至卡尔顿充能（0→100），满 100 碎裂重生爆发 +350% 幻梦蜜糖并全箱降温 -20！',
+      spriteId: 'equip-carlton',
+      accentColor: '#a67cff',
+      mergeableToAdvanced: false,
+      dismantleHoney: 240,
+    },
     covenant_coin: {
       id: 'covenant_coin',
       name: '盟约之币',
@@ -1269,6 +1306,14 @@ export const GAME_CATALOG: GameCatalog = {
       resultTier: 'combo',
       description: '假面舞会面具 + 疾风推进翼 → 黑刀·重力钢琴键（颂乐标签 / +12 FEVER / 虹彩蜜糖）',
     },
+    {
+      id: 'recipe-carlton-doll',
+      inputA: 'shield',
+      inputB: 'mask_avemujica',
+      resultItemId: 'carlton_doll',
+      resultTier: 'combo',
+      description: '坚守盾牌 + 假面舞会面具 → 梦境卡尔顿玩偶（90% 承寒转移 / 满 100 碎裂重生 +350% 幻梦爆产）',
+    },
   ],
   avatars: {
     doctor: {
@@ -1334,6 +1379,22 @@ export const GAME_CATALOG: GameCatalog = {
       ],
       accentColor: '#2fa89c',
       spriteId: 'avatar-amiya',
+    },
+    morpheus: {
+      id: 'morpheus',
+      name: '莫菲丝',
+      title: '梦城堡主 · 塑灵术师',
+      factionTag: '维多利亚 · 梦境',
+      quote: '闭上眼睛数三只小蜜蜂，卡尔顿就会帮你把梦城堡里的花蜜酿好哦。',
+      chatter: [
+        '别担心冰蜂巢的寒气，只要交给卡尔顿替你做一场暖烘烘的梦就好啦。',
+        '嘘——小蜜蜂们飞过桌面的轨迹，就像落在梦境乐谱上的星光。',
+        '卡尔顿好像又偷偷尝了一口刚酿好的冰蜂蜜……真拿它没办法呢。',
+        '博士累了的话，就把桌面交给梦境蜂群，安心小憩一会儿吧。',
+        '在梦城堡里，连最爱捣乱的暗灵大黄蜂也会被甜香哄得乖乖打盹哦。',
+      ],
+      accentColor: '#a67cff',
+      spriteId: 'avatar-morpheus',
     },
     custom: {
       id: 'custom',

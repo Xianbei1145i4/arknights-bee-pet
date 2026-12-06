@@ -52,7 +52,7 @@ export type SubCovenantId =
 
 export type AveMujicaMemberId = 'oblivionis' | 'doloris' | 'mortis' | 'timoris' | 'amoris';
 
-export type AvatarId = 'doctor' | 'shu' | 'sakiko' | 'amiya' | 'custom';
+export type AvatarId = 'doctor' | 'shu' | 'sakiko' | 'amiya' | 'morpheus' | 'custom';
 
 export type DifficultyMode = 'casual' | 'standard' | 'souls';
 
@@ -72,10 +72,59 @@ export type EquipItemId =
   | 'molten_shield'
   | 'radiant_scope'
   | 'gravity_piano'
+  // 1 Morpheus Dream Cameo Rare/Mythic equip
+  | 'carlton_doll'
   // 3 Consumables (consumed on equip)
   | 'covenant_coin'
   | 'dog_tag'
   | 'cucumber_mortis';
+
+// ============================================================
+// v2.1 PRTS Guided Missions & Interactive Desktop Nectar Treat
+// ============================================================
+
+export type MissionId =
+  | 'm_pet_bee'
+  | 'm_buy_point_tech'
+  | 'm_swift_8way'
+  | 'm_garden_squad'
+  | 'm_evolve_e1'
+  | 'm_equip_forge'
+  | 'm_ice_hive'
+  | 'm_defrost_5'
+  | 'm_nectar_treat'
+  | 'm_avemujica_fever'
+  | 'm_switch_avatar'
+  | 'm_souls_trial';
+
+export type MissionTargetTab =
+  | 'hives'
+  | 'shop'
+  | 'tech'
+  | 'armory'
+  | 'flowers'
+  | 'archive'
+  | 'desktop';
+
+export interface MissionState {
+  id: MissionId;
+  title: string;
+  description: string;
+  targetTab: MissionTargetTab;
+  progress: number;
+  target: number;
+  completed: boolean;
+  claimed: boolean;
+  rewardText: string;
+}
+
+export interface NectarTreatEntity {
+  id: string;
+  pos: NormalizedPos;
+  createdAt: number;
+  expiresAt: number;
+  nibbles: number;
+}
 
 export type EquipTier = 'base' | 'advanced' | 'combo' | 'consumable';
 
@@ -176,6 +225,8 @@ export interface BeeEntity {
   ammoCharge?: number;
   /** Accel Hammer (加速重锤) momentum stacks (0..10). */
   hammerMomentum?: number;
+  /** Morpheus Carlton Doll (`carlton_doll`) absorbed frost gauge (0..100). */
+  carltonCharge?: number;
   /** Assigned hive ID, or null if waiting in the Reserve Bench (待命蜂仓). */
   hiveId: string | null;
   /** Slot index 0..11 in the 4x3 grid, or null if in Reserve Bench. */
@@ -218,6 +269,10 @@ export interface HiveEntity {
   feverActiveUntil: number;
   /** Aegir (阿戈尔) 6-piece Deep-Sea Tide synchronized harvest countdown (seconds). */
   aegirWaveTimer?: number;
+  /** v2.1 Ice Hive 10s automatic Thermal Defrost Valve countdown (0..10s). */
+  autoDefrostTimer?: number;
+  /** v2.1 Epoch timestamp (ms) when manual 10s-CD `TRIGGER_DEFROST_5` cooldown ends. */
+  defrost5CooldownUntil?: number;
 }
 
 export interface FlowerEntity {
@@ -328,6 +383,8 @@ export interface BeeComputedStats {
   equipBonuses: BeeEquipBonuses;
   hasAdvancedOrComboEquip: boolean;
   visualAura: BeeVisualAura;
+  /** v2.1 Morpheus Carlton Doll (`carlton_doll`) absorbed frost charge (0..100). */
+  carltonCharge?: number;
 }
 
 export type ComputedBee = BeeComputedStats;
@@ -370,6 +427,10 @@ export interface HiveComputedStats {
   feverActive: boolean;
   feverRemainingSec: number;
   covenantStacks: Partial<Record<CoreCovenantId, number>>;
+  /** v2.1 Ice Hive 10s automatic defrost countdown (0..10s). */
+  autoDefrostTimer?: number;
+  /** v2.1 Epoch timestamp (ms) when manual 10s-CD `TRIGGER_DEFROST_5` cooldown ends. */
+  defrost5CooldownUntil?: number;
 }
 
 export type ComputedHive = HiveComputedStats;
@@ -391,6 +452,10 @@ export interface DesktopSettings {
   /** Normalized desktop position for the standing/draggable Keeper Avatar. */
   avatarPos: NormalizedPos;
   showAvatar: boolean;
+  // v2.1 Audio & Cozy Game-Feel settings
+  soundEnabled: boolean;
+  soundVolume: number;
+  cozyFloatingText: boolean;
 }
 
 export type GameSettings = DesktopSettings;
@@ -426,6 +491,10 @@ export interface GameStats {
   totalEquipMerges: number;
   totalFeverTriggers: number;
   totalCratesOpened: number;
+  // v2.1 mission & game-feel telemetry (optional for v1/v2 save compatibility)
+  totalTreatsDropped?: number;
+  totalDefrostPulses?: number;
+  hasSwitchedAvatar?: boolean;
 }
 
 // ============================================================
@@ -637,6 +706,8 @@ export interface GameSaveData {
   cratePullCount?: number;
   /** Optional in v1/early-v2 saves; engine populates default SoulsState ('standard' difficulty) on load. */
   souls?: SoulsState;
+  /** v2.1 claimed PRTS guided mission IDs (optional for v1/v2 save compatibility). */
+  claimedMissions?: MissionId[];
 }
 
 /**
@@ -670,6 +741,10 @@ export interface GameSnapshot {
   cratePullCount: number;
   /** Active difficulty, Bonfire, Estus Honey Flask, Dark Spirit Invader, Lost Souls Orb & NG+ state. */
   souls: SoulsState;
+  /** v2.1 12-Step PRTS Guided Missions & Milestones. */
+  missions: MissionState[];
+  /** v2.1 Active interactive Desktop Nectar Treat (15s lifespan when dropped). */
+  nectarTreat: NectarTreatEntity | null;
   rates: {
     honeyPerSec: number;
     pollenPerSec: number;
@@ -860,6 +935,35 @@ export type GameEvent =
       type: 'NG_PLUS_ASCEND';
       ngPlusLevel: number;
       line: string;
+    }
+  // v2.1 Missions, Ice Hive 10s-Defrost-5, Desktop Nectar Treat & Morpheus Carlton Events
+  | {
+      type: 'MISSION_CLAIMED';
+      missionId: MissionId;
+      title: string;
+      rewardText: string;
+      line: string;
+    }
+  | {
+      type: 'DEFROST_5_BURST';
+      hiveId: string;
+      beeIds: string[];
+      thawedCount: number;
+      auto: boolean;
+      line: string;
+    }
+  | {
+      type: 'NECTAR_TREAT_DROP';
+      treat: NectarTreatEntity;
+      line: string;
+    }
+  | {
+      type: 'CARLTON_REVIVE';
+      beeId: string;
+      hiveId: string;
+      honeyBonus: number;
+      frostCleared: number;
+      line: string;
     };
 
 // ============================================================
@@ -923,6 +1027,10 @@ export type GameAction =
   | { type: 'STRIKE_INVADER' }
   | { type: 'RETRIEVE_SOULS' }
   | { type: 'ASCEND_NG_PLUS' }
+  // v2.1 PRTS Guided Missions, Ice Hive 10s-Defrost-5 & Interactive Desktop Nectar Treat
+  | { type: 'CLAIM_MISSION'; missionId: MissionId }
+  | { type: 'TRIGGER_DEFROST_5'; hiveId: string }
+  | { type: 'DROP_NECTAR_TREAT'; pos: NormalizedPos }
   // System / Settings / Lifecycle
   | { type: 'UPDATE_SETTINGS'; patch: Partial<DesktopSettings> }
   | { type: 'SET_PAUSED'; paused: boolean }

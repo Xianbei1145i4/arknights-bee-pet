@@ -141,6 +141,11 @@ export function BeeInspector({
   const isChilled = !isFrozen && (bee.frost >= 50 || stats?.frostState === 'chilled');
   const isInIceHive = beeHive?.type === 'ice';
   const showThermalBar = isInIceHive || bee.frost > 0 || bee.warmImmunitySec > 0;
+  const hasCarltonDoll = equippedInstances.some((inst) => inst.itemId === 'carlton_doll');
+  const carltonChargePct = Math.min(
+    100,
+    Math.max(0, Math.round(stats?.carltonCharge ?? bee.carltonCharge ?? 0)),
+  );
 
   // Incoming & outgoing synergy links for this bee's slot
   const incomingLinks: SynergyLink[] = [];
@@ -338,6 +343,31 @@ export function BeeInspector({
               );
             })}
           </div>
+
+          {hasCarltonDoll && (
+            <div
+              className="carlton-meter-box"
+              title="梦境卡尔顿玩偶：在冰蜂巢中吸收穿戴者 90% 寒冷累积；满 100 时碎裂重生并爆发 +350% 幻梦蜜糖 + 全箱 -20 寒冷！"
+            >
+              <div className="carlton-meter-top">
+                <span className="carlton-label">
+                  <img
+                    src={equipSpriteSrc('carlton_doll')}
+                    alt="卡尔顿"
+                    className="px-img-14"
+                  />
+                  梦境卡尔顿承寒蓄能
+                </span>
+                <span className="mono txt-violet">{carltonChargePct}/100</span>
+              </div>
+              <div className="carlton-meter-track">
+                <div
+                  className="carlton-meter-fill"
+                  style={{ width: `${carltonChargePct}%` }}
+                />
+              </div>
+            </div>
+          )}
 
           {/* Inline Equip / Consumable Drawer */}
           {equipDrawerOpen && (

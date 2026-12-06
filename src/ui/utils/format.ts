@@ -326,7 +326,14 @@ export const SUB_COVENANT_ORDER: SubCovenantId[] = [
   'indomitable',
 ];
 
-export const AVATAR_ORDER: AvatarId[] = ['doctor', 'shu', 'sakiko', 'amiya', 'custom'];
+export const AVATAR_ORDER: AvatarId[] = [
+  'doctor',
+  'shu',
+  'morpheus',
+  'sakiko',
+  'amiya',
+  'custom',
+];
 
 export const DIFFICULTY_ORDER: DifficultyMode[] = ['casual', 'standard', 'souls'];
 

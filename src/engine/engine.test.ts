@@ -12,6 +12,7 @@ import {
   type FlowerEntity,
   type GameSaveData,
   type HiveEntity,
+  type MissionId,
   type TechNodeId,
 } from '../shared/types';
 import {
@@ -82,7 +83,13 @@ function makeBee(
   };
 }
 
-function makeSave(overrides: Partial<GameSaveData> = {}): GameSaveData {
+type MakeSaveOverrides = Omit<Partial<GameSaveData>, 'currencies' | 'settings' | 'stats'> & {
+  currencies?: Partial<GameSaveData['currencies']>;
+  settings?: Partial<GameSaveData['settings']>;
+  stats?: Partial<GameSaveData['stats']>;
+};
+
+function makeSave(overrides: MakeSaveOverrides = {}): GameSaveData {
   const base = createDefaultSave(1_000_000);
   return {
     ...base,
@@ -146,9 +153,14 @@ describe('1. Starter State & Catalog Integrity', () => {
     assert.equal(Object.keys(snap.catalog.factions).length, 8);
     assert.equal(Object.keys(snap.catalog.subCovenants).length, 13);
     assert.equal(Object.keys(snap.catalog.aveMujicaMembers).length, 5);
-    assert.equal(Object.keys(snap.catalog.equips).length, 15);
-    assert.equal(snap.catalog.equipRecipes.length, 4);
-    assert.equal(Object.keys(snap.catalog.avatars).length, 5);
+    assert.equal(Object.keys(snap.catalog.equips).length, 16);
+    assert.equal(snap.catalog.equipRecipes.length, 5);
+    assert.equal(Object.keys(snap.catalog.avatars).length, 6);
+    assert.equal(snap.missions.length, 12);
+    assert.equal(snap.nectarTreat, null);
+    assert.equal(snap.settings.soundEnabled, true);
+    approx(snap.settings.soundVolume, 0.45);
+    assert.equal(snap.settings.cozyFloatingText, true);
     assert.ok(snap.recentLogs.length >= 1);
   });
 
@@ -293,10 +305,10 @@ describe('4. Steadfast (坚守), Assist (助力), Precision (精准) & Worker (�
     const engine = createGameEngine(save, { rng: () => 0.99 });
     const snap = engine.getSnapshot();
 
-    approx(snap.computedBees['st0'].netFrostPerSec, 2.4);
-    approx(snap.computedBees['w-adj0'].netFrostPerSec, 6.0 * 0.15 - 1.5);
-    approx(snap.computedBees['st2'].netFrostPerSec, 0.6);
-    approx(snap.computedBees['w-diag2'].netFrostPerSec, 6.0 * 0.35 - 1.5);
+    approx(snap.computedBees['st0'].netFrostPerSec, 2.7 * 0.4);
+    approx(snap.computedBees['w-adj0'].netFrostPerSec, 2.7 * 0.15 - 1.5);
+    approx(snap.computedBees['st2'].netFrostPerSec, 2.7 * 0.1);
+    approx(snap.computedBees['w-diag2'].netFrostPerSec, 2.7 * 0.35 - 1.5);
 
     const expectedNectar = 14.0 * 2.6 * 1.35 * 1.0 * 1.15 * 1.2;
     const expectedHoney = expectedNectar * 0.8;
@@ -496,34 +508,55 @@ describe('5. Farsight Hive (远见蜂箱) Multipliers & Conversion', () => {
 
 describe('6. Ice Hive (冰蜂巢) Frost Physics, Freezing & All 4 Thaw Counters', () => {
   it('builds frost 0 -> chilled (50, -30% speed) -> frozen (100, stops working)', () => {
+    // 10 pre-frozen bees absorb the 10s Auto Defrost-5 valve so w1 demonstrates pure chill -> freeze physics
+    const absorbers = Array.from({ length: 10 }, (_, i) =>
+      makeBee(`m${i}`, 'worker', i + 1, {
+        faction: 'victoria',
+        frost: 100,
+        targetFlowerId: 'f-frost',
+      }),
+    );
     const save = makeSave({
       hives: [makeHive({ type: 'ice' })],
       flowers: [{ id: 'f-frost', type: 'frost', pos: { x: 0.5, y: 0.8 } }],
-      bees: [makeBee('w1', 'worker', 0, { faction: 'victoria', targetFlowerId: 'f-frost' })],
+      bees: [
+        ...absorbers,
+        makeBee('w1', 'worker', 0, {
+          faction: 'victoria',
+          frost: 48,
+          tripProgress: 0.25,
+          targetFlowerId: 'f-frost',
+        }),
+      ],
     });
     const engine = createGameEngine(save, { rng: () => 0.99 });
 
-    const ev1 = engine.tick(9.0);
+    const ev1 = engine.tick(5.0);
     assert.ok(ev1.some((e) => e.type === 'BEE_CHILLED' && e.beeId === 'w1'));
     let snap = engine.getSnapshot();
-    approx(snap.bees[0].frost, 54);
+    const w1AfterChill = snap.bees.find((b) => b.id === 'w1')!;
+    approx(w1AfterChill.frost, 48 + 2.7 * 5.0);
     assert.equal(snap.computedBees['w1'].frostState, 'chilled');
     approx(snap.computedBees['w1'].effectiveSpeedMult, 0.7);
     assert.ok(snap.currencies.iceHoney > 0);
 
-    const ev2 = engine.tick(8.0);
+    const ev2 = engine.tick(15.0);
     assert.ok(ev2.some((e) => e.type === 'BEE_FROZEN' && e.beeId === 'w1'));
     snap = engine.getSnapshot();
-    assert.equal(snap.bees[0].frost, 100);
+    const w1AfterFreeze = snap.bees.find((b) => b.id === 'w1')!;
+    assert.equal(w1AfterFreeze.frost, 100);
     assert.equal(snap.computedBees['w1'].frostState, 'frozen');
     assert.equal(snap.computedBees['w1'].effectiveSpeedMult, 0);
     assert.equal(snap.computedBees['w1'].effectiveCycleSec, Infinity);
     assert.equal(snap.computedBees['w1'].estHoneyPerSec, 0);
 
-    const harvestsBefore = snap.stats.totalHarvests;
-    const ev3 = engine.tick(10.0);
-    assert.equal(ev3.filter((e) => e.type === 'HARVEST').length, 0);
-    assert.equal(engine.getSnapshot().stats.totalHarvests, harvestsBefore);
+    const w1HarvestsBefore = w1AfterFreeze.harvestCount;
+    const ev3 = engine.tick(5.0);
+    assert.equal(ev3.filter((e) => e.type === 'HARVEST' && e.beeId === 'w1').length, 0);
+    assert.equal(
+      engine.getSnapshot().bees.find((b) => b.id === 'w1')!.harvestCount,
+      w1HarvestsBefore,
+    );
   });
 
   it('supports Counter 1 (INTERACT_BEE warm/thaw + 10s immunity & PAT_HIVE cooldown)', () => {
@@ -572,11 +605,11 @@ describe('6. Ice Hive (冰蜂巢) Frost Physics, Freezing & All 4 Thaw Counters'
     assert.equal(buyRes.ok, true);
     assert.equal(buyRes.snapshot.hives[0].hasWarmer, true);
     assert.equal(buyRes.snapshot.hives[0].warmerOn, true);
-    approx(buyRes.snapshot.computedBees['w1'].netFrostPerSec, 6.0 * 0.35);
+    approx(buyRes.snapshot.computedBees['w1'].netFrostPerSec, 2.7 * 0.35);
 
     const offRes = engine.dispatch({ type: 'TOGGLE_WARMER', hiveId: 'hive-1' });
     assert.equal(offRes.snapshot.hives[0].warmerOn, false);
-    approx(offRes.snapshot.computedBees['w1'].netFrostPerSec, 6.0);
+    approx(offRes.snapshot.computedBees['w1'].netFrostPerSec, 2.7);
 
     const pulseRes = engine.dispatch({ type: 'TRIGGER_HEAT_PULSE', hiveId: 'hive-1' });
     assert.equal(pulseRes.ok, true);
@@ -588,8 +621,11 @@ describe('6. Ice Hive (冰蜂巢) Frost Physics, Freezing & All 4 Thaw Counters'
     assert.equal(engine.dispatch({ type: 'UNLOCK_TECH', techId: 'kjerag_thermostat' }).ok, true);
 
     engine.dispatch({ type: 'TOGGLE_WARMER', hiveId: 'hive-1' });
-    approx(engine.getSnapshot().computedBees['w1'].netFrostPerSec, 6.0 * 0.35 * 0.65 * 0.5);
+    approx(engine.getSnapshot().computedBees['w1'].netFrostPerSec, 2.7 * 0.35 * 0.65 * 0.5);
 
+    const absorbers = Array.from({ length: 10 }, (_, i) =>
+      makeBee(`f-abs-${i}`, 'worker', i + 2, { frost: 100 }),
+    );
     const frozenSave = makeSave({
       unlockedTech: [
         'unlock_steadfast',
@@ -600,6 +636,7 @@ describe('6. Ice Hive (冰蜂巢) Frost Physics, Freezing & All 4 Thaw Counters'
       ],
       hives: [makeHive({ type: 'ice' })],
       bees: [
+        ...absorbers,
         makeBee('w-click', 'worker', 0, { frost: 100 }),
         makeBee('w-auto', 'worker', 1, { frost: 100 }),
       ],
@@ -660,12 +697,12 @@ describe('7. Shop Escalating Pricing, Tech Tree Prerequisites & Evolution', () =
       false,
     );
 
-    // Standard difficulty (1.50x): skill point honey costs = 75, 107, 152 (sum = 334), next = 215
+    // Standard difficulty (1.50x) with v2.1 §9.6 early ramp: n=0 -> 50 (1.0x), n=1 -> 82 (1.15x), n=2 -> 131 (1.30x), n=3 -> 215 (1.50x)
     assert.equal(engine.dispatch({ type: 'BUY_SKILL_POINT', currency: 'honey' }).ok, true);
     assert.equal(engine.dispatch({ type: 'BUY_SKILL_POINT', currency: 'honey' }).ok, true);
     assert.equal(engine.dispatch({ type: 'BUY_SKILL_POINT', currency: 'honey' }).ok, true);
     assert.equal(engine.getSnapshot().currencies.skillPoints, 3);
-    assert.equal(engine.getSnapshot().currencies.honey, 5000 - (75 + 107 + 152));
+    assert.equal(engine.getSnapshot().currencies.honey, 5000 - (50 + 82 + 131));
     assert.equal(engine.getSnapshot().pricing.skillPointHoneyCost, 215);
 
     assert.equal(engine.dispatch({ type: 'UNLOCK_TECH', techId: 'unlock_assist' }).ok, false);
@@ -1140,7 +1177,7 @@ describe('11. All 7 Core Covenants + Rhodes Escort & Ave Mujica FEVER', () => {
       (c) => c.id === 'kjerag',
     )!;
     assert.equal(k3Status.tier, 1);
-    approx(k3Snap.computedBees['k1'].netFrostPerSec, 6.0 * 0.55);
+    approx(k3Snap.computedBees['k1'].netFrostPerSec, 2.7 * 0.55);
 
     // Kjerag (6): ignores chill slowdown, frost amplifies iceHoney, and hitting 100 triggers Ice Break!
     const k6Bees = [0, 1, 2, 3, 4, 5].map((slot) =>
@@ -1161,8 +1198,8 @@ describe('11. All 7 Core Covenants + Rhodes Escort & Ave Mujica FEVER', () => {
     const k6Snap = k6Eng.getSnapshot();
     // Chilled bee (frost 60) has NO -30% slowdown under Kjerag (6)!
     approx(k6Snap.computedBees['k1'].effectiveSpeedMult, 1.0);
-    // Tick 1s -> k0 hits 100 -> Ice Break triggers instead of freezing!
-    const events = k6Eng.tick(1.0);
+    // Tick 2s -> k0 hits 100 (at 2.7*0.55 = 1.485/s -> +2.97 frost) -> Ice Break triggers instead of freezing!
+    const events = k6Eng.tick(2.0);
     assert.ok(events.some((e) => e.type === 'BEE_WARMED' && e.beeId === 'k0' && e.thawed));
     assert.equal(events.some((e) => e.type === 'BEE_FROZEN' && e.beeId === 'k0'), false);
     const k0After = k6Eng.getSnapshot().bees.find((b) => b.id === 'k0')!;
@@ -1431,8 +1468,8 @@ describe('12. Sub-Covenants (Swift Stack, Solitary, Indomitable, Investor, Maste
       ],
     });
     const invEng = createGameEngine(invSave, { rng: () => 0.99 });
-    // Standard (1.50x) + Investor (3): skillPoint = round(46 * 1.5) = 69, draftRefresh = round(30 * 0.9 * 1.5) = 41
-    assert.equal(invEng.getSnapshot().pricing.skillPointHoneyCost, 69);
+    // Standard (1.50x) + Investor (3): n=0 early ramp 1.0x -> round(46 * 1.0) = 46, draftRefresh = round(30 * 0.9 * 1.5) = 41
+    assert.equal(invEng.getSnapshot().pricing.skillPointHoneyCost, 46);
     assert.equal(invEng.getSnapshot().pricing.draftRefreshCostHoney, 41);
     const events = invEng.tick(30.5);
     assert.ok(events.some((e) => e.type === 'PRTS_MESSAGE' && e.text.includes('投资人利息')));
@@ -1748,31 +1785,33 @@ describe('15. Difficulty Rebalance & Soulsborne Crisis Protocol', () => {
         hives: [makeHive({ type: 'ice' })],
         flowers: [{ id: 'f1', type: 'gold', pos: { x: 0.5, y: 0.8 } }],
         bees: [makeBee('w1', 'worker', 0, { faction: 'victoria', targetFlowerId: 'f1' })],
+        // Past the 3-point early-game ramp so full 0.85x / 1.50x / 2.40x price multipliers apply
+        stats: { skillPointsBoughtHoney: 3 },
       }),
       { rng: () => 0.5, now: 10_000 },
     );
 
-    // Default: standard (price 1.50x, frost 1.0x, yield 1.0x)
+    // Default: standard (price 1.50x, frost 1.0x, yield 1.0x); base n=3 skill point cost = 143
     const stdSnap = eng.getSnapshot();
     assert.equal(stdSnap.souls.difficulty, 'standard');
     assert.equal(stdSnap.pricing.difficultyPriceMult, 1.5);
-    assert.equal(stdSnap.pricing.skillPointHoneyCost, 75);
-    approx(stdSnap.computedBees['w1'].netFrostPerSec, 6.0);
+    assert.equal(stdSnap.pricing.skillPointHoneyCost, Math.round(143 * 1.5));
+    approx(stdSnap.computedBees['w1'].netFrostPerSec, 2.7);
     assert.equal(Object.keys(stdSnap.catalog.difficulties).length, 3);
 
     // Casual (price 0.85x, frost 0.65x, yield 1.0x)
     const casRes = eng.dispatch({ type: 'SET_DIFFICULTY', difficulty: 'casual' });
     assert.equal(casRes.ok, true);
     assert.equal(casRes.snapshot.pricing.difficultyPriceMult, 0.85);
-    assert.equal(casRes.snapshot.pricing.skillPointHoneyCost, Math.round(50 * 0.85));
-    approx(casRes.snapshot.computedBees['w1'].netFrostPerSec, 6.0 * 0.65);
+    assert.equal(casRes.snapshot.pricing.skillPointHoneyCost, Math.round(143 * 0.85));
+    approx(casRes.snapshot.computedBees['w1'].netFrostPerSec, 2.7 * 0.65);
 
     // Souls (price 2.40x, frost 1.50x - 0.6 gentle bonfire thaw, yield 1.30x * 1.15 warm bonfire!)
     const soulsRes = eng.dispatch({ type: 'SET_DIFFICULTY', difficulty: 'souls' });
     assert.equal(soulsRes.ok, true);
     assert.equal(soulsRes.snapshot.pricing.difficultyPriceMult, 2.4);
-    assert.equal(soulsRes.snapshot.pricing.skillPointHoneyCost, Math.round(50 * 2.4));
-    approx(soulsRes.snapshot.computedBees['w1'].netFrostPerSec, 6.0 * 1.5 - 0.6);
+    assert.equal(soulsRes.snapshot.pricing.skillPointHoneyCost, Math.round(143 * 2.4));
+    approx(soulsRes.snapshot.computedBees['w1'].netFrostPerSec, 2.7 * 1.5 - 0.6);
     approx(
       soulsRes.snapshot.rates.honeyPerSec / stdSnap.rates.honeyPerSec,
       1.3 * 1.15,
@@ -1803,12 +1842,12 @@ describe('15. Difficulty Rebalance & Soulsborne Crisis Protocol', () => {
     // Blocked while on 15s CD
     assert.equal(eng.dispatch({ type: 'DRINK_ESTUS' }).ok, false);
 
-    // Let Bonfire decay completely (100 / 0.85 = 117.6s -> tick 120s)
-    eng.tick(120);
+    // Let Bonfire decay completely (100 / 0.85 = 117.6s; tick 124s so 120s auto-defrost 3s immunity wears off!)
+    eng.tick(124);
     const ashSnap = eng.getSnapshot();
     assert.equal(ashSnap.souls.bonfireFuel, 0);
-    // Ash Frost penalty adds +1.2/s on top of 6.0 * 1.5 = 10.2/s!
-    approx(ashSnap.computedBees['w1'].netFrostPerSec, 6.0 * 1.5 + 1.2);
+    // Ash Frost penalty adds +1.2/s on top of 2.7 * 1.5 = 5.25/s!
+    approx(ashSnap.computedBees['w1'].netFrostPerSec, 2.7 * 1.5 + 1.2);
 
     // Kindle Bonfire -> +55 fuel, refills Estus 3/3, 20s lit warmth (-2.5/s), emits BONFIRE_LIT!
     const lit = eng.dispatch({ type: 'KINDLE_BONFIRE' });
@@ -1817,7 +1856,7 @@ describe('15. Difficulty Rebalance & Soulsborne Crisis Protocol', () => {
     assert.equal(lit.snapshot.souls.bonfireFuel, 55);
     assert.equal(lit.snapshot.souls.estusCharges, 3);
     assert.equal(lit.snapshot.souls.totalBonfiresLit, 1);
-    approx(lit.snapshot.computedBees['w1'].netFrostPerSec, 6.0 * 1.5 - 2.5);
+    approx(lit.snapshot.computedBees['w1'].netFrostPerSec, 2.7 * 1.5 - 2.5);
 
     // Move Bonfire position
     const mv = eng.dispatch({ type: 'MOVE_BONFIRE_POS', pos: { x: 0.3, y: 0.85 } });
@@ -1916,5 +1955,447 @@ describe('15. Difficulty Rebalance & Soulsborne Crisis Protocol', () => {
     approx(asc.snapshot.pricing.difficultyFrostMult, 1.0 * 1.25);
     approx(asc.snapshot.pricing.difficultyYieldMult, 1.0 * 1.5);
     assert.deepEqual(asc.snapshot.pricing.ngPlusCost, { honey: 30_000, iceHoney: 1000 });
+  });
+});
+
+// ============================================================
+// v2.1 Game Feel, Ice Hive Defrost-5, 12-Step Missions, Nectar Treat, Morpheus & Carlton Doll
+// ============================================================
+
+describe('16. v2.1 Ice Hive Defrost-5, 12-Step Missions, Nectar Treat, Morpheus/Carlton & Early Ramp', () => {
+  it('runs 10s Auto Thermal Defrost-5 Valve & manual TRIGGER_DEFROST_5 targeting up to 5 coldest bees with cooldown', () => {
+    const bees: BeeEntity[] = [
+      makeBee('b0', 'worker', 0, { faction: 'victoria', frost: 100 }),
+      makeBee('b1', 'worker', 1, { faction: 'victoria', frost: 95 }),
+      makeBee('b2', 'worker', 2, { faction: 'victoria', frost: 90 }),
+      makeBee('b3', 'worker', 3, { faction: 'victoria', frost: 85 }),
+      makeBee('b4', 'worker', 4, { faction: 'victoria', frost: 80 }),
+      makeBee('b5', 'worker', 5, { faction: 'victoria', frost: 30 }),
+      makeBee('b6', 'worker', 6, { faction: 'victoria', frost: 10 }),
+    ];
+    const eng = createGameEngine(
+      makeSave({
+        hives: [
+          makeHive({ id: 'hive-1', type: 'ice' }),
+          makeHive({ id: 'hive-2', type: 'standard' }),
+        ],
+        flowers: [{ id: 'f1', type: 'frost', pos: { x: 0.5, y: 0.8 } }],
+        bees,
+      }),
+      { rng: () => 0.99, now: 10_000 },
+    );
+
+    // Non-ice hive rejects TRIGGER_DEFROST_5
+    assert.equal(eng.dispatch({ type: 'TRIGGER_DEFROST_5', hiveId: 'hive-2' }).ok, false);
+
+    // Tick 10.0s -> 10s Auto Defrost-5 Valve fires on coldest 5 bees (-35 frost + 3s immunity)!
+    const autoEvents = eng.tick(10.0);
+    const autoDefrost = autoEvents.find((e) => e.type === 'DEFROST_5_BURST' && e.auto === true);
+    assert.ok(autoDefrost && autoDefrost.type === 'DEFROST_5_BURST');
+    assert.equal(autoDefrost.hiveId, 'hive-1');
+    assert.equal(autoDefrost.beeIds.length, 5);
+    assert.deepEqual(new Set(autoDefrost.beeIds), new Set(['b0', 'b1', 'b2', 'b3', 'b4']));
+    assert.equal(autoDefrost.thawedCount, 5);
+
+    const afterAuto = eng.getSnapshot();
+    assert.equal(afterAuto.bees.find((b) => b.id === 'b0')!.frost, 65);
+    assert.equal(afterAuto.bees.find((b) => b.id === 'b0')!.warmImmunitySec, 3);
+    // b5 & b6 were NOT targeted by top-5 auto valve, so they accumulated 10s * 2.7/s = +27 frost
+    approx(afterAuto.bees.find((b) => b.id === 'b5')!.frost, 30 + 27);
+    approx(afterAuto.bees.find((b) => b.id === 'b6')!.frost, 10 + 27);
+    assert.equal(afterAuto.computedHives['hive-1'].autoDefrostTimer, 0);
+
+    // Manual TRIGGER_DEFROST_5 cools up to 5 coldest bees by -45 frost + 5s immunity & starts 10s CD
+    const manualRes = eng.dispatch({ type: 'TRIGGER_DEFROST_5', hiveId: 'hive-1' });
+    assert.equal(manualRes.ok, true);
+    const manualEv = manualRes.events.find(
+      (e) => e.type === 'DEFROST_5_BURST' && e.auto === false,
+    );
+    assert.ok(manualEv && manualEv.type === 'DEFROST_5_BURST');
+    assert.equal(manualEv.beeIds.length, 5);
+    assert.equal(manualRes.snapshot.stats.totalDefrostPulses, 1);
+    assert.equal(manualRes.snapshot.bees.find((b) => b.id === 'b0')!.frost, 20);
+    assert.equal(manualRes.snapshot.bees.find((b) => b.id === 'b0')!.warmImmunitySec, 5);
+    assert.ok(
+      (manualRes.snapshot.computedHives['hive-1'].defrost5CooldownUntil ?? 0) >
+        manualRes.snapshot.now,
+    );
+
+    // Blocked while on 10s cooldown
+    assert.equal(eng.dispatch({ type: 'TRIGGER_DEFROST_5', hiveId: 'hive-1' }).ok, false);
+
+    // Ready again after 10.5s
+    eng.tick(10.5);
+    const manualRes2 = eng.dispatch({ type: 'TRIGGER_DEFROST_5', hiveId: 'hive-1' });
+    assert.equal(manualRes2.ok, true);
+    assert.equal(manualRes2.snapshot.stats.totalDefrostPulses, 2);
+  });
+
+  it('tracks all 12 PRTS Guided Missions, claims rewards/items, rejects duplicates, and persists across save/load', () => {
+    const expectedMissionIds: MissionId[] = [
+      'm_pet_bee',
+      'm_buy_point_tech',
+      'm_swift_8way',
+      'm_garden_squad',
+      'm_evolve_e1',
+      'm_equip_forge',
+      'm_ice_hive',
+      'm_defrost_5',
+      'm_nectar_treat',
+      'm_avemujica_fever',
+      'm_switch_avatar',
+      'm_souls_trial',
+    ];
+
+    const eng = createGameEngine(
+      makeSave({
+        currencies: { honey: 2000, pollen: 200, iceHoney: 50, skillPoints: 2 },
+        hives: [makeHive({ id: 'hive-1', type: 'ice' })],
+        bees: [makeBee('b1', 'worker', 0, { faction: 'rhodes', frost: 0 })],
+        unlockedTech: ['unlock_swift', 'equip_workshop'],
+        equipInventory: [
+          makeEquip('h1', 'hammer', 'base'),
+          makeEquip('h2', 'hammer', 'base'),
+        ],
+        stats: { totalFeverTriggers: 1 },
+      }),
+      { rng: () => 0.4, now: 20_000 },
+    );
+
+    const initSnap = eng.getSnapshot();
+    assert.deepEqual(
+      initSnap.missions.map((m) => m.id),
+      expectedMissionIds,
+    );
+
+    // Cannot claim incomplete mission
+    assert.equal(eng.dispatch({ type: 'CLAIM_MISSION', missionId: 'm_pet_bee' }).ok, false);
+
+    // 1. Complete & claim m_pet_bee (3 pets -> +60 Honey)
+    eng.dispatch({ type: 'PET_BEE', beeId: 'b1' });
+    eng.dispatch({ type: 'PET_BEE', beeId: 'b1' });
+    eng.dispatch({ type: 'PET_BEE', beeId: 'b1' });
+    const honeyBeforePetClaim = eng.getSnapshot().currencies.honey;
+    const petClaim = eng.dispatch({ type: 'CLAIM_MISSION', missionId: 'm_pet_bee' });
+    assert.equal(petClaim.ok, true);
+    assert.equal(petClaim.snapshot.currencies.honey, honeyBeforePetClaim + 60);
+    assert.ok(
+      petClaim.events.some((e) => e.type === 'MISSION_CLAIMED' && e.missionId === 'm_pet_bee'),
+    );
+    assert.equal(
+      petClaim.snapshot.missions.find((m) => m.id === 'm_pet_bee')!.claimed,
+      true,
+    );
+    // Double-claim rejected
+    assert.equal(eng.dispatch({ type: 'CLAIM_MISSION', missionId: 'm_pet_bee' }).ok, false);
+
+    // 2. Complete & claim m_defrost_5 (+260 Honey, +35 Ice Honey)
+    assert.equal(eng.dispatch({ type: 'TRIGGER_DEFROST_5', hiveId: 'hive-1' }).ok, true);
+    const hBeforeD5 = eng.getSnapshot().currencies.honey;
+    const ihBeforeD5 = eng.getSnapshot().currencies.iceHoney;
+    const d5Claim = eng.dispatch({ type: 'CLAIM_MISSION', missionId: 'm_defrost_5' });
+    assert.equal(d5Claim.ok, true);
+    assert.equal(d5Claim.snapshot.currencies.honey, hBeforeD5 + 260);
+    assert.equal(d5Claim.snapshot.currencies.iceHoney, ihBeforeD5 + 35);
+
+    // 3. Complete & claim m_nectar_treat (+150 Honey, +40 Pollen)
+    assert.equal(eng.dispatch({ type: 'DROP_NECTAR_TREAT', pos: { x: 0.5, y: 0.7 } }).ok, true);
+    const hBeforeTr = eng.getSnapshot().currencies.honey;
+    const pBeforeTr = eng.getSnapshot().currencies.pollen;
+    const trClaim = eng.dispatch({ type: 'CLAIM_MISSION', missionId: 'm_nectar_treat' });
+    assert.equal(trClaim.ok, true);
+    assert.equal(trClaim.snapshot.currencies.honey, hBeforeTr + 150);
+    assert.equal(trClaim.snapshot.currencies.pollen, pBeforeTr + 40);
+
+    // 4. Complete & claim m_switch_avatar (+200 Honey, +50 Pollen)
+    eng.dispatch({ type: 'UPDATE_SETTINGS', patch: { avatarId: 'morpheus' } });
+    eng.dispatch({ type: 'INTERACT_AVATAR' });
+    const hBeforeAv = eng.getSnapshot().currencies.honey;
+    const pBeforeAv = eng.getSnapshot().currencies.pollen;
+    const avClaim = eng.dispatch({ type: 'CLAIM_MISSION', missionId: 'm_switch_avatar' });
+    assert.equal(avClaim.ok, true);
+    assert.equal(avClaim.snapshot.currencies.honey, hBeforeAv + 200);
+    assert.equal(avClaim.snapshot.currencies.pollen, pBeforeAv + 50);
+
+    // 5. Complete & claim m_equip_forge (open crate + merge -> +180 Honey + 1 random base equip)
+    assert.equal(eng.dispatch({ type: 'OPEN_EQUIP_CRATE', tier: 'standard' }).ok, true);
+    assert.equal(eng.dispatch({ type: 'PICK_EQUIP_CHOICE', choiceIndex: 0 }).ok, true);
+    assert.equal(eng.dispatch({ type: 'MERGE_EQUIP', itemIdA: 'h1', itemIdB: 'h2' }).ok, true);
+    const invBeforeForge = eng.getSnapshot().equipInventory.length;
+    const forgeClaim = eng.dispatch({ type: 'CLAIM_MISSION', missionId: 'm_equip_forge' });
+    assert.equal(forgeClaim.ok, true);
+    assert.equal(forgeClaim.snapshot.equipInventory.length, invBeforeForge + 1);
+
+    // 6. Claim m_avemujica_fever (+350 Honey + cucumber_mortis)
+    const feverClaim = eng.dispatch({ type: 'CLAIM_MISSION', missionId: 'm_avemujica_fever' });
+    assert.equal(feverClaim.ok, true);
+    assert.ok(feverClaim.snapshot.equipInventory.some((e) => e.itemId === 'cucumber_mortis'));
+
+    // Save/load round-trip preserves claimedMissions
+    const exported = JSON.parse(JSON.stringify(eng.exportSave())) as GameSaveData;
+    const restored = createGameEngine(exported, { rng: () => 0.4, now: 25_000 });
+    const restoredSnap = restored.getSnapshot();
+    assert.equal(restoredSnap.missions.find((m) => m.id === 'm_pet_bee')!.claimed, true);
+    assert.equal(restoredSnap.missions.find((m) => m.id === 'm_defrost_5')!.claimed, true);
+    assert.equal(restoredSnap.missions.find((m) => m.id === 'm_avemujica_fever')!.claimed, true);
+    assert.equal(restored.dispatch({ type: 'CLAIM_MISSION', missionId: 'm_pet_bee' }).ok, false);
+  });
+
+  it('drops Interactive Desktop Nectar Treat (+40% speed for up to 8 bees, 15 nibbles, 15s lifespan, 20s CD)', () => {
+    const bees = Array.from({ length: 10 }, (_, i) =>
+      makeBee(`b${i}`, 'worker', i, { faction: 'yan', targetFlowerId: 'f1' }),
+    );
+    const eng = createGameEngine(
+      makeSave({
+        flowers: [{ id: 'f1', type: 'gold', pos: { x: 0.5, y: 0.8 } }],
+        bees,
+      }),
+      { rng: () => 0.99, now: 30_000 },
+    );
+
+    const baseSpeeds = bees.map((b) => eng.getSnapshot().computedBees[b.id].effectiveSpeedMult);
+    assert.ok(baseSpeeds.every((s) => Math.abs(s - 1.0) < 1e-4));
+
+    const drop = eng.dispatch({ type: 'DROP_NECTAR_TREAT', pos: { x: 0.45, y: 0.72 } });
+    assert.equal(drop.ok, true);
+    assert.ok(drop.events.some((e) => e.type === 'NECTAR_TREAT_DROP'));
+    assert.ok(drop.snapshot.nectarTreat !== null);
+    assert.deepEqual(drop.snapshot.nectarTreat.pos, { x: 0.45, y: 0.72 });
+    assert.equal(drop.snapshot.nectarTreat.expiresAt, 30_000 + 15_000);
+    assert.equal(drop.snapshot.stats.totalTreatsDropped, 1);
+
+    // Exactly 8 bees receive +40% speed boost; remaining 2 stay at 1.0x!
+    const boostedCount = bees.filter(
+      (b) => Math.abs(drop.snapshot.computedBees[b.id].effectiveSpeedMult - 1.4) < 1e-4,
+    ).length;
+    const normalCount = bees.filter(
+      (b) => Math.abs(drop.snapshot.computedBees[b.id].effectiveSpeedMult - 1.0) < 1e-4,
+    ).length;
+    assert.equal(boostedCount, 8);
+    assert.equal(normalCount, 2);
+
+    // Cooldown rejects immediate second drop
+    assert.equal(eng.dispatch({ type: 'DROP_NECTAR_TREAT', pos: { x: 0.5, y: 0.5 } }).ok, false);
+
+    // Tick 14.5s -> 15 nibbles occur (capped at 15) awarding Honey + Pollen
+    const pollenBefore = drop.snapshot.currencies.pollen;
+    eng.tick(14.5);
+    const midSnap = eng.getSnapshot();
+    assert.ok(midSnap.nectarTreat !== null);
+    assert.equal(midSnap.nectarTreat.nibbles, 15);
+    assert.ok(midSnap.currencies.pollen >= pollenBefore + 30);
+
+    // Tick another 1.0s (past 15s) -> treat expires cleanly and speed returns to 1.0x
+    eng.tick(1.0);
+    const expiredSnap = eng.getSnapshot();
+    assert.equal(expiredSnap.nectarTreat, null);
+    approx(expiredSnap.computedBees['b0'].effectiveSpeedMult, 1.0);
+
+    // Still on 20s CD at 15.5s, ready after another 5.0s (20.5s total)
+    assert.equal(eng.dispatch({ type: 'DROP_NECTAR_TREAT', pos: { x: 0.5, y: 0.5 } }).ok, false);
+    eng.tick(5.0);
+    const drop2 = eng.dispatch({ type: 'DROP_NECTAR_TREAT', pos: { x: 0.6, y: 0.6 } });
+    assert.equal(drop2.ok, true);
+    assert.equal(drop2.snapshot.stats.totalTreatsDropped, 2);
+  });
+
+  it('supports Morpheus Keeper Avatar & Dream Carlton Doll (forge, 90% frost transfer, CARLTON_REVIVE at 100 charge)', () => {
+    const eng = createGameEngine(
+      makeSave({
+        hives: [makeHive({ id: 'hive-1', type: 'ice' })],
+        flowers: [{ id: 'f1', type: 'frost', pos: { x: 0.5, y: 0.8 } }],
+        bees: [
+          makeBee('carrier', 'worker', 0, {
+            faction: 'victoria',
+            frost: 0,
+            carltonCharge: 0,
+            targetFlowerId: 'f1',
+          }),
+          makeBee('mate', 'worker', 1, {
+            faction: 'yan',
+            frost: 50,
+            targetFlowerId: 'f1',
+          }),
+        ],
+        equipInventory: [
+          makeEquip('sh-1', 'shield', 'base'),
+          makeEquip('mk-1', 'mask_avemujica', 'base'),
+        ],
+      }),
+      { rng: () => 0.99, now: 50_000 },
+    );
+
+    // 1. Switch Keeper Avatar to Morpheus & cheer
+    const setMorph = eng.dispatch({
+      type: 'UPDATE_SETTINGS',
+      patch: { avatarId: 'morpheus' },
+    });
+    assert.equal(setMorph.ok, true);
+    assert.equal(setMorph.snapshot.settings.avatarId, 'morpheus');
+    assert.equal(setMorph.snapshot.stats.hasSwitchedAvatar, true);
+    assert.equal(setMorph.snapshot.catalog.avatars.morpheus.name, '莫菲丝');
+    assert.equal(setMorph.snapshot.catalog.avatars.morpheus.title, '梦城堡主 · 塑灵术师');
+    const cheer = eng.dispatch({ type: 'INTERACT_AVATAR' });
+    const cheerEv = cheer.events.find((e) => e.type === 'AVATAR_CHEER');
+    assert.ok(cheerEv && cheerEv.type === 'AVATAR_CHEER' && cheerEv.avatarId === 'morpheus');
+    assert.ok(setMorph.snapshot.catalog.avatars.morpheus.chatter.includes(cheerEv.text));
+
+    // 2. Forge Dream Carlton Doll from shield + mask_avemujica
+    const forge = eng.dispatch({ type: 'MERGE_EQUIP', itemIdA: 'sh-1', itemIdB: 'mk-1' });
+    assert.equal(forge.ok, true);
+    const doll = forge.snapshot.equipInventory.find(
+      (e) => e.itemId === 'carlton_doll' && e.tier === 'combo',
+    )!;
+    assert.ok(doll);
+
+    // Equip Carlton Doll on carrier
+    const eqRes = eng.dispatch({ type: 'EQUIP_ITEM', beeId: 'carrier', itemId: doll.id });
+    assert.equal(eqRes.ok, true);
+    const carrierStats = eqRes.snapshot.computedBees['carrier'];
+    assert.equal(carrierStats.visualAura, 'gothic');
+    approx(carrierStats.equipBonuses.nectarMult, 1.3);
+    approx(carrierStats.equipBonuses.pollenMult, 1.4);
+    approx(carrierStats.equipBonuses.iceHoneyMult, 1.3);
+    // 90% of Ice Hive frost (2.7/s) transfers to Carlton Doll -> carrier takes only 10% (0.27/s)!
+    approx(carrierStats.netFrostPerSec, 2.7 * 0.1);
+
+    // Tick 2.0s -> carrier frost rises by 0.54, carltonCharge rises by 2.7 * 0.9 * 2.0 = 4.86!
+    eng.tick(2.0);
+    const after2s = eng.getSnapshot();
+    const carrier2s = after2s.bees.find((b) => b.id === 'carrier')!;
+    approx(carrier2s.frost, 2.7 * 0.1 * 2.0, 1e-3);
+    approx(carrier2s.carltonCharge ?? 0, 2.7 * 0.9 * 2.0, 1e-3);
+    approx(after2s.computedBees['carrier'].carltonCharge ?? -1, 2.7 * 0.9 * 2.0, 1e-3);
+
+    // 3. Test CARLTON_REVIVE trigger at 100 charge -> resets charge to 0, awards +350% honey/iceHoney burst, clears -20 hive frost!
+    const reviveEng = createGameEngine(
+      makeSave({
+        hives: [makeHive({ id: 'hive-1', type: 'ice' })],
+        flowers: [{ id: 'f1', type: 'frost', pos: { x: 0.5, y: 0.8 } }],
+        bees: [
+          makeBee('carrier', 'worker', 0, {
+            faction: 'victoria',
+            frost: 10,
+            carltonCharge: 96,
+            equipIds: ['doll-1'],
+            targetFlowerId: 'f1',
+          }),
+          makeBee('mate', 'worker', 1, {
+            faction: 'yan',
+            frost: 60,
+            targetFlowerId: 'f1',
+          }),
+        ],
+        equipInventory: [makeEquip('doll-1', 'carlton_doll', 'combo')],
+      }),
+      { rng: () => 0.99, now: 60_000 },
+    );
+
+    const honeyBefore = reviveEng.getSnapshot().currencies.honey;
+    const iceBefore = reviveEng.getSnapshot().currencies.iceHoney;
+    const revEvents = reviveEng.tick(2.5);
+    const revEv = revEvents.find((e) => e.type === 'CARLTON_REVIVE');
+    assert.ok(revEv && revEv.type === 'CARLTON_REVIVE');
+    assert.equal(revEv.beeId, 'carrier');
+    assert.equal(revEv.hiveId, 'hive-1');
+    assert.ok(revEv.honeyBonus >= 50);
+    assert.equal(revEv.frostCleared, 20);
+
+    const afterRev = reviveEng.getSnapshot();
+    assert.ok(afterRev.currencies.honey >= honeyBefore + revEv.honeyBonus);
+    assert.ok(afterRev.currencies.iceHoney > iceBefore);
+    // Charge reset cleanly after hitting 100 (at ~1.65s, leaving <= 2.5 charge accrued afterward)
+    assert.ok((afterRev.bees.find((b) => b.id === 'carrier')!.carltonCharge ?? 0) < 5);
+    // Mate frost (60 + 2.5*2.7 - 20 = 46.75) dropped well below 60!
+    assert.ok(afterRev.bees.find((b) => b.id === 'mate')!.frost < 50);
+  });
+
+  it('applies v2.1 §9.6 early-game pacing ramp on standard/souls without hurting casual', () => {
+    const eng = createGameEngine(
+      makeSave({
+        currencies: { honey: 10_000, pollen: 500, iceHoney: 0, skillPoints: 0 },
+      }),
+      { rng: () => 0.5, now: 10_000 },
+    );
+
+    // Standard (1.50x): first 3 skill points ramp 1.0x -> 1.15x -> 1.30x -> full 1.50x at n=3
+    assert.equal(eng.getSnapshot().pricing.skillPointHoneyCost, 50);
+    eng.dispatch({ type: 'BUY_SKILL_POINT', currency: 'honey' });
+    assert.equal(eng.getSnapshot().pricing.skillPointHoneyCost, Math.round(71 * 1.15)); // 82
+    eng.dispatch({ type: 'BUY_SKILL_POINT', currency: 'honey' });
+    assert.equal(eng.getSnapshot().pricing.skillPointHoneyCost, Math.round(101 * 1.3)); // 131
+    eng.dispatch({ type: 'BUY_SKILL_POINT', currency: 'honey' });
+    assert.equal(eng.getSnapshot().pricing.skillPointHoneyCost, Math.round(143 * 1.5)); // 215
+
+    // First 4 recruited bees (totalBees = 2 < 6) get 0.75x subsidy -> 1.125x!
+    const workerCostEarly = eng.getSnapshot().pricing.beeCosts.worker;
+    const baseWorker2 = getBeeRecruitCost('worker', 2, 1.0);
+    assert.equal(workerCostEarly, Math.round(baseWorker2 * 1.125));
+
+    // 2nd hive (hiveCount === 1) gets 0.75x subsidy -> 1.125x!
+    assert.equal(
+      eng.getSnapshot().pricing.hiveCosts.standard.honey,
+      Math.round((180 * 1.125) / 10) * 10, // 200
+    );
+
+    // Build 2nd hive -> 3rd hive (hiveCount === 2) uses full 1.50x!
+    assert.equal(eng.dispatch({ type: 'BUILD_HIVE', hiveType: 'standard' }).ok, true);
+    assert.equal(
+      eng.getSnapshot().pricing.hiveCosts.standard.honey,
+      Math.round((180 * 1.48 * 1.5) / 10) * 10, // 400
+    );
+
+    // Recruit 4 more bees (totalBees reaches 6) -> 7th bee uses full 1.50x!
+    for (let i = 0; i < 4; i++) {
+      assert.equal(eng.dispatch({ type: 'RECRUIT_BEE', beeType: 'worker' }).ok, true);
+    }
+    assert.equal(eng.getSnapshot().bees.length, 6);
+    const baseWorker6 = getBeeRecruitCost('worker', 6, 1.0);
+    assert.equal(eng.getSnapshot().pricing.beeCosts.worker, Math.round(baseWorker6 * 1.5));
+
+    // Casual (0.85x) keeps 0.85x at n=0 (never raised to 1.0x!)
+    const casualEng = createGameEngine(
+      makeSave({ souls: { ...createDefaultSave().souls!, difficulty: 'casual' } }),
+    );
+    assert.equal(casualEng.getSnapshot().pricing.skillPointHoneyCost, Math.round(50 * 0.85));
+  });
+
+  it('migrates v2.0 saves missing v2.1 fields with cozy defaults and clamps soundVolume', () => {
+    const legacyV2Save = createDefaultSave(100_000);
+    // Strip all v2.1 fields to simulate an existing v2.0 save on disk
+    delete (legacyV2Save as Partial<GameSaveData>).claimedMissions;
+    delete (legacyV2Save.settings as Partial<GameSaveData['settings']>).soundEnabled;
+    delete (legacyV2Save.settings as Partial<GameSaveData['settings']>).soundVolume;
+    delete (legacyV2Save.settings as Partial<GameSaveData['settings']>).cozyFloatingText;
+    delete legacyV2Save.stats.totalTreatsDropped;
+    delete legacyV2Save.stats.totalDefrostPulses;
+    delete legacyV2Save.stats.hasSwitchedAvatar;
+    delete legacyV2Save.hives[0].autoDefrostTimer;
+    delete legacyV2Save.hives[0].defrost5CooldownUntil;
+    delete legacyV2Save.bees[0].carltonCharge;
+
+    const eng = createGameEngine(legacyV2Save, { rng: () => 0.5, now: 100_000 });
+    const snap = eng.getSnapshot();
+    assert.equal(snap.settings.soundEnabled, true);
+    approx(snap.settings.soundVolume, 0.45);
+    assert.equal(snap.settings.cozyFloatingText, true);
+    assert.equal(snap.missions.length, 12);
+    assert.equal(snap.nectarTreat, null);
+    assert.equal(snap.stats.totalTreatsDropped, 0);
+    assert.equal(snap.stats.totalDefrostPulses, 0);
+    assert.equal(snap.stats.hasSwitchedAvatar, false);
+    assert.equal(snap.computedHives['hive-1'].autoDefrostTimer, 0);
+    assert.equal(snap.bees[0].carltonCharge, 0);
+    assert.equal(snap.computedBees['bee-1'].carltonCharge, undefined);
+
+    // soundVolume clamping in UPDATE_SETTINGS
+    const volRes = eng.dispatch({
+      type: 'UPDATE_SETTINGS',
+      patch: { soundEnabled: false, soundVolume: 2.5, cozyFloatingText: false },
+    });
+    assert.equal(volRes.ok, true);
+    assert.equal(volRes.snapshot.settings.soundEnabled, false);
+    assert.equal(volRes.snapshot.settings.soundVolume, 1.0);
+    assert.equal(volRes.snapshot.settings.cozyFloatingText, false);
   });
 });

@@ -53,6 +53,15 @@ export const SOULS_RETRIEVED_LINE =
 export const NG_PLUS_ASCEND_LINE =
   '初火重燃！世界已踏入 NG+ 传火周目，愿薪王指引你的蜂群！';
 
+export const DEFROST_5_AUTO_LINE =
+  '热阀循环启动！自动为最多 5 只受寒蜜蜂驱散 -35 寒冷值！';
+export const DEFROST_5_MANUAL_LINE =
+  '脉冲解冻 · 解 5 冻结释放！最多 5 只冻结/受寒蜜蜂瞬间破冰并获 5s 暖意！';
+export const NECTAR_TREAT_DROP_LINE =
+  '撒出一颗闪亮的「源石蜜糖」！附近小蜜蜂欢快聚拢，15 秒采蜜加速 +40%！';
+export const CARLTON_REVIVE_LINE =
+  '梦境卡尔顿在星辉中碎裂重生！爆发 +350% 幻梦蜜糖并全箱驱寒 -20！';
+
 export const PET_LINES_BY_TYPE: Record<BeeType, string[]> = {
   worker: [
     '嗡嗡！被博士摸头了，工蜂干劲满满！',

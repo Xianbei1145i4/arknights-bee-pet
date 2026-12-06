@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ICON_SPRITES } from '../../shared/assets';
+import { playSfx } from '../../shared/sfx';
 import type {
   AvatarId,
   BeeType,
@@ -408,7 +409,7 @@ export function ArchiveView({ snapshot, onDispatch }: ArchiveViewProps): React.R
             </button>
           </div>
           <div className="acb-hint">
-            提示：选择<strong>黍</strong>并在桌面左键互动时，除蜂蜜外还会额外送上「岁兽丰稔」+3 花粉祝福！
+            提示：选择<strong>黍</strong>互动可额外获 +3 花粉祝福；选择新六星<strong>莫菲丝</strong>可听梦城堡与卡尔顿彩蛋台词！
           </div>
           {uploadError && <span className="txt-red">{uploadError}</span>}
         </div>
@@ -464,6 +465,63 @@ export function ArchiveView({ snapshot, onDispatch }: ArchiveViewProps): React.R
               checked={s.showFrostAlerts}
               onChange={(v) => updateSetting({ showFrostAlerts: v })}
             />
+            <TacticalToggle
+              label="清爽桌面飘字模式"
+              desc="蜜蜂较多时过滤常规小额采蜜飘字，仅突出显示暴击、冰蜜、解冻、空投、弹反与卡尔顿爆裂。"
+              checked={s.cozyFloatingText !== false}
+              onChange={(v) => updateSetting({ cozyFloatingText: v })}
+            />
+            <TacticalToggle
+              label="PRTS 复古战术音效"
+              desc="抚摸、采购、晋升、合成、脉冲解冻、Ave Mujica 钢琴琶音与只狼弹反「铛!」实时反馈。"
+              checked={s.soundEnabled !== false && !s.muted}
+              accent="gold"
+              onChange={(v) => {
+                updateSetting({ soundEnabled: v, muted: !v });
+                if (v) {
+                  playSfx('click', {
+                    soundEnabled: true,
+                    muted: false,
+                    soundVolume: s.soundVolume ?? 0.45,
+                  });
+                }
+              }}
+            />
+
+            <div className="setting-row setting-row--slider">
+              <div className="setting-info">
+                <div className="setting-label">
+                  战术音效音量{' '}
+                  <strong className="mono txt-gold">
+                    {Math.round((s.soundVolume ?? 0.45) * 100)}%
+                  </strong>
+                </div>
+                <div className="setting-desc">自由调节 Web Audio 合成音效音量（支持点击试听）。</div>
+              </div>
+              <div className="scale-slider-controls">
+                <input
+                  type="range"
+                  className="prts-slider"
+                  min={0}
+                  max={1}
+                  step={0.05}
+                  value={s.soundVolume ?? 0.45}
+                  onChange={(e) => updateSetting({ soundVolume: parseFloat(e.target.value) })}
+                />
+                <button
+                  className="prts-btn prts-btn--gold prts-btn--xs"
+                  onClick={() =>
+                    playSfx('mission', {
+                      soundEnabled: true,
+                      muted: false,
+                      soundVolume: s.soundVolume ?? 0.45,
+                    })
+                  }
+                >
+                  🔊 试听
+                </button>
+              </div>
+            </div>
             <TacticalToggle
               label="暂停蜂群模拟运行"
               desc="暂停时间推进（采蜜、寒冷累积、FEVER 与空投均暂停）。"

@@ -231,3 +231,20 @@ npm run package
   - `engine`：按难度倍率与 `NG+`（`1.65^ngPlusLevel` 物价、`1.5^ngPlusLevel` 产量）缩放全部商店/升级价格，驱动篝火燃料衰减/余烬惩罚、原素蜜瓶解冻加速、暗灵入侵/弹反/击退/抢蜜掉魂、90s 魂球跑尸与 `ASCEND_NG_PLUS`。
   - `desktop`：渲染可拖拽的桌面传火篝火（`bonfire.svg` + 火焰强度随燃料变化，左键点击 `KINDLE_BONFIRE`）、暗灵大黄蜂入侵（`boss-invader.svg` + 头顶红血条与倒计时，点击触发 `STRIKE_INVADER` 弹反 `铛!` 火星与 `ENEMY FELLED` / `HONEY LOST` 金红宽屏横幅）、90s 发光 `Lost Souls Orb`（`soul-orb.svg`，点击 `RETRIEVE_SOULS`）以及迷你 HUD 原素蜜瓶快捷按钮（`DRINK_ESTUS`）。
   - `ui`：TopBar 难度徽章与原素蜜瓶按钮、篝火/暗灵危机警报条（支持面板一键添薪、痛饮原素、弹反暗灵、拾回蜜魂），以及 `archive` / `shop` 中的难度切换卡片与 **传火周目（NG+）** 升阶面板。
+
+### 6.6 v2.1 体验打磨、Web Audio 音效、PRTS 任务、10 秒解 5 冻结、桌面蜜糖与莫菲丝彩蛋契约
+- **Web Audio 复古战术音效模块（`src/shared/sfx.ts`）**：
+  - 零外部依赖纯 Web Audio API 合成器，供 `desktop` 与 `ui` 共同调用：`playSfx(kind: SfxKind, settings?: { soundEnabled?: boolean; soundVolume?: number; muted?: boolean })`。
+  - 支持 17 种预设音色：`click`、`pet`、`buy`、`thaw`、`defrost5`、`evolve`、`crate`、`merge`、`fever`（哥特小调钢琴琶音）、`parry`（只狼金属弹反 `铛!`）、`bonfire`、`enemy_felled`、`honey_lost`、`estus`、`treat`、`mission`、`carlton`（莫菲丝梦境风铃）。在 Node/无头测试/静音模式下安全静默降级，内置节流防爆音。
+  - `DesktopSettings` 新增 `soundEnabled`（默认 `true`）、`soundVolume`（默认 `0.45`）、`cozyFloatingText`（默认 `true`）。
+- **12 步 PRTS 见习引导任务（`MissionId` / `MissionState`）**：
+  - 12 个清晰阶段：`m_pet_bee`、`m_buy_point_tech`、`m_swift_8way`、`m_garden_squad`、`m_evolve_e1`、`m_equip_forge`、`m_ice_hive`、`m_defrost_5`、`m_nectar_treat`、`m_avemujica_fever`、`m_switch_avatar`、`m_souls_trial`。
+  - `GameSnapshot.missions: MissionState[]` 实时汇报进度与可领奖状态，`GameSaveData.claimedMissions?: MissionId[]` 与 `GameStats` 扩展字段（`totalTreatsDropped?`、`totalDefrostPulses?`、`hasSwitchedAvatar?`）向后兼容 v1/v2 存档；通过 `CLAIM_MISSION { missionId }` 领奖并触发 `MISSION_CLAIMED`。
+- **冰蜂巢减负与 10 秒脉冲解 5 冻结**：
+  - 基础寒速下调约 35%（具体数值以 `docs/GAME_DESIGN_V2.md §9` 为准），每座冰蜂巢携带 `autoDefrostTimer`（每 10 秒自动解冻/降温最多 5 只最冷/冻结蜜蜂）与 `defrost5CooldownUntil`（手动按钮 `TRIGGER_DEFROST_5 { hiveId }`，10 秒冷却，立即解冻最多 5 只冻结/受寒蜜蜂并清除寒冷），发射 `DEFROST_5_BURST`。
+- **桌面互动零食「源石蜜糖」（`NectarTreatEntity`）**：
+  - `DROP_NECTAR_TREAT { pos }` 在桌面投放持续 15 秒的 `snapshot.nectarTreat`（发射 `NECTAR_TREAT_DROP`），附近飞行蜜蜂在桌面层主动聚拢啃食（`nibbles++`）并获得 `+40%` 速度与额外蜂蜜/花粉。
+- **莫菲丝（`morpheus`）与「梦境卡尔顿玩偶」（`carlton_doll`）彩蛋**：
+  - `AvatarId` 新增 `'morpheus'`（`AVATAR_SPRITE_IDS.morpheus = 'avatar-morpheus'`）；
+  - `EquipItemId` 新增 `'carlton_doll'`（`EQUIP_SPRITE_IDS.carlton_doll = 'equip-carlton'`），蜜蜂新增 `carltonCharge?: number`（0..100 吸收寒冷值），满 100 触发 `CARLTON_REVIVE` 梦境爆裂产蜜并全箱降温。
+  - `ICON_SPRITES` 新增 `treatNectar: 'treat-nectar'` 与 `mission: 'icon-mission'`。

@@ -1,5 +1,5 @@
 {
-  "version": "2.0.0",
+  "version": "2.1.0",
   "artStyle": {
     "sourceDna": "Swarm pixel-art bee (logo.svg, 20x20 crispEdges grid)",
     "rendering": "crispEdges",
@@ -716,6 +716,49 @@
       "viewBox": "0 0 16 16",
       "palette": ["#ffffff", "#fff39c", "#ffb82b", "#e06d14", "#56c79c", "#b8ffdf", "#182924"],
       "description": "Soulsborne Estus Honey Flask — emerald crystal bottle brimming with molten sunlight honey."
+    },
+    "avatar-morpheus": {
+      "path": "sprites/avatar-morpheus.svg",
+      "category": "avatar",
+      "avatarId": "morpheus",
+      "zhName": "莫菲丝（梦城堡主）",
+      "width": 24,
+      "height": 24,
+      "viewBox": "0 0 24 24",
+      "palette": ["#c7b8ff", "#9985eb", "#26204a", "#ffe875", "#c98fff", "#e8dbff", "#19132b"],
+      "description": "Chibi pixel-art Morpheus (塑灵术师) with dreamy lavender-indigo wavy hair, starry midnight crescent beret, luminous violet eyes, and glowing Carlton charm."
+    },
+    "equip-carlton": {
+      "path": "sprites/equip-carlton.svg",
+      "category": "equip",
+      "equipId": "carlton_doll",
+      "tier": "combo",
+      "zhName": "梦境卡尔顿玩偶",
+      "width": 16,
+      "height": 16,
+      "viewBox": "0 0 16 16",
+      "palette": ["#ffffff", "#ebe0ff", "#c0a3fa", "#7d5bc2", "#ffe86b", "#ff9ec4", "#22163b"],
+      "description": "Adorable glowing pale-violet dream phantom plushie that absorbs 90% of frost buildup and shatters/revives with a +350% dream honey burst."
+    },
+    "treat-nectar": {
+      "path": "sprites/treat-nectar.svg",
+      "category": "treat",
+      "zhName": "源石蜜糖（逗蜂零食）",
+      "width": 16,
+      "height": 16,
+      "viewBox": "0 0 16 16",
+      "palette": ["#ffffff", "#fff5ad", "#f8c93c", "#e08419", "#5ce8d8", "#c2fff7", "#3d1e14"],
+      "description": "Sparkling golden Originium Honey Candy wrapped in cyan-mint tails — dropped on desktop to attract and delight swarming bees."
+    },
+    "icon-mission": {
+      "path": "sprites/icon-mission.svg",
+      "category": "icon",
+      "zhName": "PRTS 见习任务图标",
+      "width": 16,
+      "height": 16,
+      "viewBox": "0 0 16 16",
+      "palette": ["#ffffff", "#fff39e", "#f5c542", "#38e8d4", "#2d3748", "#141923"],
+      "description": "Crisp PRTS tactical gold-cyan checklist and objective tracker badge."
     }
   }
 }

@@ -1,15 +1,32 @@
 /**
- * Formatting, pricing, tech prerequisite, and Arknights flavor utilities for PRTS UI.
+ * Formatting, pricing, tech prerequisite, equipment merge, avatar,
+ * and Arknights/Stronghold Protocol flavor utilities for PRTS UI (v2.0).
  */
 
-import { getSpriteUrl } from '../../shared/assets';
+import {
+  getAvatarSpriteUrl,
+  getBeeEntitySpriteId,
+  getEquipSpriteId,
+  getFactionSpriteId,
+  getSpriteUrl,
+} from '../../shared/assets';
 import type {
+  AvatarId,
+  BeeEntity,
   BeeType,
+  CoreCovenantId,
   Currencies,
+  DesktopSettings,
+  DifficultyMode,
+  EquipInstance,
+  EquipItemId,
+  EquipTier,
   FlowerType,
+  GameCatalog,
   GameSnapshot,
   HiveType,
   ResourceCost,
+  SubCovenantId,
   SynergyKind,
   TechBranch,
   TechNodeDefinition,
@@ -22,6 +39,44 @@ export function spriteSrc(spriteId: string): string {
     return window.arkBee.assetUrl(`sprites/${clean}.svg`);
   }
   return getSpriteUrl(clean);
+}
+
+export function avatarSrc(
+  avatarId: AvatarId,
+  customDataUrl?: string | null,
+): string | null {
+  if (avatarId === 'custom') {
+    return customDataUrl ?? null;
+  }
+  const url = getAvatarSpriteUrl(avatarId, customDataUrl);
+  if (!url) return null;
+  if (typeof window !== 'undefined' && window.arkBee?.assetUrl && url.startsWith('ark-asset://local/')) {
+    return window.arkBee.assetUrl(url.replace('ark-asset://local/', ''));
+  }
+  return url;
+}
+
+export function getActiveAvatarName(snapshot: GameSnapshot): string {
+  const { avatarId, customAvatarName } = snapshot.settings;
+  if (avatarId === 'custom') {
+    return customAvatarName?.trim() || '自定义博士';
+  }
+  return snapshot.catalog.avatars?.[avatarId]?.name ?? '博士';
+}
+
+export function beeSpriteId(
+  bee: Pick<BeeEntity, 'type' | 'faction' | 'aveMujicaMember'>,
+  flap = false,
+): string {
+  return getBeeEntitySpriteId(bee, flap);
+}
+
+export function factionSpriteSrc(faction: CoreCovenantId): string {
+  return spriteSrc(getFactionSpriteId(faction));
+}
+
+export function equipSpriteSrc(itemId: EquipItemId): string {
+  return spriteSrc(getEquipSpriteId(itemId));
 }
 
 export function formatNum(val: number): string {
@@ -51,7 +106,6 @@ export function formatCompactRate(val: number): string {
   if (!Number.isFinite(val) || val <= 0) return '0/s';
   if (val >= 10_000) return `${(val / 1_000).toFixed(1)}K/s`;
   if (val >= 100) return `${Math.round(val)}/s`;
-  if (val >= 10) return `${val.toFixed(1)}/s`;
   return `${val.toFixed(1)}/s`;
 }
 
@@ -121,9 +175,172 @@ export function countAvailableTechs(snapshot: GameSnapshot): number {
   return count;
 }
 
+// ============================================================
+// v2.0 Equipment Warehouse & Synthesis Helpers
+// ============================================================
+
+export interface MergePreview {
+  resultItemId: EquipItemId;
+  resultTier: 'advanced' | 'combo';
+  resultName: string;
+}
+
+/** Build a lookup map of equipInstanceId -> owning BeeEntity. */
+export function buildEquipOwnerMap(bees: BeeEntity[]): Map<string, BeeEntity> {
+  const map = new Map<string, BeeEntity>();
+  for (const bee of bees) {
+    for (const eqId of bee.equipIds ?? []) {
+      map.set(eqId, bee);
+    }
+  }
+  return map;
+}
+
+/** Determine whether two unequipped EquipInstances can merge (2x Base->Advanced or Combo Mythic). */
+export function getMergePreview(
+  a: EquipInstance,
+  b: EquipInstance,
+  catalog: GameCatalog,
+): MergePreview | null {
+  if (a.id === b.id) return null;
+
+  // 1. Check Combo Mythic Recipes (base + base, order-independent)
+  if (a.tier === 'base' && b.tier === 'base') {
+    for (const recipe of catalog.equipRecipes ?? []) {
+      if (recipe.resultTier !== 'combo') continue;
+      const match =
+        (a.itemId === recipe.inputA && b.itemId === recipe.inputB) ||
+        (a.itemId === recipe.inputB && b.itemId === recipe.inputA);
+      if (match) {
+        const resMeta = catalog.equips?.[recipe.resultItemId];
+        return {
+          resultItemId: recipe.resultItemId,
+          resultTier: 'combo',
+          resultName: resMeta?.name ?? recipe.resultItemId,
+        };
+      }
+    }
+  }
+
+  // 2. Check 2x Same Base (or mergeable consumable like dog_tag) -> Advanced
+  const metaA = catalog.equips?.[a.itemId];
+  if (
+    metaA &&
+    metaA.mergeableToAdvanced &&
+    a.itemId === b.itemId &&
+    a.tier === b.tier &&
+    (a.tier === 'base' || a.tier === 'consumable')
+  ) {
+    if (a.itemId === 'emblem_faction' && a.targetFaction !== b.targetFaction) {
+      return null;
+    }
+    return {
+      resultItemId: a.itemId,
+      resultTier: 'advanced',
+      resultName: `进阶 · ${metaA.name}`,
+    };
+  }
+
+  return null;
+}
+
+/** Count how many valid merge pairs exist among unequipped warehouse items. */
+export function countMergeablePairs(snapshot: GameSnapshot): number {
+  const owners = buildEquipOwnerMap(snapshot.bees);
+  const free = (snapshot.equipInventory ?? []).filter((inst) => !owners.has(inst.id));
+  const used = new Set<string>();
+  let pairs = 0;
+
+  for (let i = 0; i < free.length; i++) {
+    if (used.has(free[i].id)) continue;
+    for (let j = i + 1; j < free.length; j++) {
+      if (used.has(free[j].id)) continue;
+      if (getMergePreview(free[i], free[j], snapshot.catalog)) {
+        used.add(free[i].id);
+        used.add(free[j].id);
+        pairs += 1;
+        break;
+      }
+    }
+  }
+  return pairs;
+}
+
+export function getEquipDisplayName(inst: EquipInstance, catalog: GameCatalog): string {
+  const meta = catalog.equips?.[inst.itemId];
+  const baseName = meta?.name ?? inst.itemId;
+  const factionSuffix =
+    inst.itemId === 'emblem_faction' && inst.targetFaction
+      ? `（${catalog.factions?.[inst.targetFaction]?.name ?? inst.targetFaction}）`
+      : '';
+  if (inst.tier === 'advanced') {
+    return `进阶 · ${baseName}${factionSuffix}`;
+  }
+  return `${baseName}${factionSuffix}`;
+}
+
+export function getEquipEffectText(inst: EquipInstance, catalog: GameCatalog): string {
+  const meta = catalog.equips?.[inst.itemId];
+  if (!meta) return '';
+  if (inst.tier === 'advanced' && meta.advancedDescription) {
+    return meta.advancedDescription;
+  }
+  return meta.description;
+}
+
+export const EQUIP_TIER_LABEL: Record<EquipTier, string> = {
+  base: '基础',
+  advanced: '进阶',
+  combo: '神话组合',
+  consumable: '消耗道具',
+};
+
 export const BEE_ORDER: BeeType[] = ['worker', 'swift', 'steadfast', 'assist', 'precision'];
 export const HIVE_ORDER: HiveType[] = ['standard', 'farsight', 'ice'];
 export const FLOWER_ORDER: FlowerType[] = ['gold', 'sun', 'clover', 'frost', 'osmanthus'];
+
+export const CORE_COVENANT_ORDER: CoreCovenantId[] = [
+  'avemujica',
+  'kjerag',
+  'victoria',
+  'kazimierz',
+  'yan',
+  'aegir',
+  'laterano',
+  'rhodes',
+];
+
+export const SUB_COVENANT_ORDER: SubCovenantId[] = [
+  'swift',
+  'steadfast',
+  'assist',
+  'precision',
+  'farsight',
+  'investor',
+  'assault',
+  'miracle',
+  'solitary',
+  'mastery',
+  'arcane',
+  'haste',
+  'indomitable',
+];
+
+export const AVATAR_ORDER: AvatarId[] = ['doctor', 'shu', 'sakiko', 'amiya', 'custom'];
+
+export const DIFFICULTY_ORDER: DifficultyMode[] = ['casual', 'standard', 'souls'];
+
+export const DIFFICULTY_SHORT_LABEL: Record<DifficultyMode, string> = {
+  casual: '摸鱼',
+  standard: '标准',
+  souls: '🔥传火',
+};
+
+export const V2_TECH_IDS: ReadonlySet<TechNodeId> = new Set<TechNodeId>([
+  'draft_expansion',
+  'avemujica_protocol',
+  'equip_workshop',
+]);
 
 export const HIVE_SHORT_TAG: Record<HiveType, string> = {
   standard: '标准',
@@ -139,7 +356,7 @@ export const SYNERGY_META: Record<
     label: '灵巧加速',
     color: '#38d9c0',
     glow: 'rgba(56, 217, 192, 0.65)',
-    shortDesc: '提升邻格采集与飞行速度',
+    shortDesc: '提升邻格速度并每3趟为邻友阵营+1叠层',
   },
   assist: {
     label: '助力增产',
@@ -167,20 +384,20 @@ export const TECH_BRANCH_META: Record<
 > = {
   bees: {
     title: '卫戍蜂群编制',
-    subtitle: '解锁 4 大卫戍协议特色蜜蜂',
+    subtitle: '解锁 4 大卫戍蜜蜂与刷牌扩编',
     code: 'BRANCH-A // ROSTER',
     accent: '#38d9c0',
   },
   elite: {
-    title: '干员精英化协议',
-    subtitle: '解锁 E1 / E2 晋升与棋盘增幅',
+    title: '精英化与联动协议',
+    subtitle: 'E1 / E2 晋升、棋盘增幅与 Ave Mujica',
     code: 'BRANCH-B // PROMOTE',
     accent: '#f8e081',
   },
   hives: {
-    title: '基建与谢拉格温控',
-    subtitle: '远见/冰蜂巢蓝图与全套防冻协议',
-    code: 'BRANCH-C // THERMAL',
+    title: '基建、锻造与温控',
+    subtitle: '远见/冰蜂巢、锻造工坊与防冻协议',
+    code: 'BRANCH-C // FORGE',
     accent: '#7de2fc',
   },
   logistics: {
@@ -209,11 +426,50 @@ export const FLOWER_AFFINITY_HINT: Record<FlowerType, string> = {
   sun: '坚守蜜蜂偏好（2.0×权重，额外 +20% 花蜜）',
   clover: '精准蜜蜂偏好（2.2×权重，暴击率 +12%）',
   frost: '冰蜂巢蜜蜂偏好（2.5×权重，冰蜂蜜 +35%）',
-  osmanthus: '助力蜜蜂偏好（2.2×权重，助力触发全箱 +10%）',
+  osmanthus: '助力蜜蜂与炎阵营偏好（2.2×权重，触发金桂共鸣）',
 };
 
 export const ELITE_MULT_INFO = {
-  0: { label: 'E0 初始', yieldMult: '1.00×', speedMult: '1.00×' },
-  1: { label: 'E1 精一', yieldMult: '1.65×', speedMult: '1.15×' },
-  2: { label: 'E2 精二', yieldMult: '2.60×', speedMult: '1.35×' },
+  0: { label: 'E0 初始', yieldMult: '1.00×', speedMult: '1.00×', equipSlots: 1 },
+  1: { label: 'E1 精一', yieldMult: '1.65×', speedMult: '1.15×', equipSlots: 2 },
+  2: { label: 'E2 精二', yieldMult: '2.60×', speedMult: '1.35×', equipSlots: 3 },
 } as const;
+
+/** Resize an uploaded local image File to a square <=128x128 PNG/WebP data URL for safe save storage. */
+export function resizeImageFileToDataUrl(file: File, maxSize = 128): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error('读取图片失败'));
+    reader.onload = () => {
+      const img = new Image();
+      img.onerror = () => reject(new Error('不支持的图片格式'));
+      img.onload = () => {
+        const canvas = document.createElement('canvas');
+        canvas.width = maxSize;
+        canvas.height = maxSize;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          reject(new Error('Canvas 初始化失败'));
+          return;
+        }
+        // Center-crop square cover
+        const side = Math.min(img.width, img.height);
+        const sx = (img.width - side) / 2;
+        const sy = (img.height - side) / 2;
+        ctx.clearRect(0, 0, maxSize, maxSize);
+        ctx.drawImage(img, sx, sy, side, side, 0, 0, maxSize, maxSize);
+        let dataUrl = canvas.toDataURL('image/png');
+        if (dataUrl.length > 65_000) {
+          dataUrl = canvas.toDataURL('image/webp', 0.86);
+        }
+        resolve(dataUrl);
+      };
+      img.src = String(reader.result);
+    };
+    reader.readAsDataURL(file);
+  });
+}
+
+export function isCustomAvatarReady(settings: DesktopSettings): boolean {
+  return settings.avatarId === 'custom' && Boolean(settings.customAvatarDataUrl);
+}

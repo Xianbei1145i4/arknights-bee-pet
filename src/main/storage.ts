@@ -36,7 +36,14 @@ export function loadSaveFile(savePath: string): GameSaveData | null {
     if (!fs.existsSync(savePath)) return null;
     const raw = fs.readFileSync(savePath, 'utf8');
     const parsed = JSON.parse(raw) as GameSaveData;
-    if (!parsed || typeof parsed !== 'object' || !Array.isArray(parsed.hives)) {
+    // Accept both v1 and v2 saves seamlessly; engine migrates v1 -> v2 on startup.
+    if (
+      !parsed ||
+      typeof parsed !== 'object' ||
+      !Array.isArray(parsed.hives) ||
+      !Array.isArray(parsed.bees) ||
+      (parsed.version !== undefined && typeof parsed.version !== 'number')
+    ) {
       throw new Error('Invalid save schema');
     }
     return parsed;

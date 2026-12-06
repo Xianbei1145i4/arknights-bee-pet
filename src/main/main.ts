@@ -152,6 +152,10 @@ function rebuildTrayMenu(): void {
       label: '打开 PRTS 管理终端',
       click: () => openPanel({ tab: 'hives' }),
     },
+    {
+      label: '打开装备工坊与补给',
+      click: () => openPanel({ tab: 'armory' }),
+    },
     { type: 'separator' },
     {
       label: '始终置顶桌宠',

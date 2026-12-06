@@ -5,14 +5,17 @@ import {
   HIVE_SLOTS,
   MAX_HIVES,
   type BeeType,
+  type CoreCovenantId,
   type GameAction,
   type GameSnapshot,
   type HiveType,
 } from '../../shared/types';
 import {
   BEE_ORDER,
+  beeSpriteId,
   canAfford,
   countAvailableTechs,
+  factionSpriteSrc,
   formatExactCost,
   formatPercent,
   hasTech,
@@ -36,20 +39,6 @@ export function ShopView({
 }: ShopViewProps): React.ReactElement {
   const [targetHiveChoice, setTargetHiveChoice] = useState<string>('auto');
 
-  const beeCountByType = useMemo(() => {
-    const map: Record<BeeType, number> = {
-      worker: 0,
-      swift: 0,
-      steadfast: 0,
-      assist: 0,
-      precision: 0,
-    };
-    for (const bee of snapshot.bees) {
-      map[bee.type] += 1;
-    }
-    return map;
-  }, [snapshot.bees]);
-
   const effectiveTargetHiveId = useMemo(() => {
     if (targetHiveChoice === 'auto') {
       return snapshot.selectedHiveId ?? snapshot.hives[0]?.id;
@@ -58,6 +47,18 @@ export function ShopView({
       ? targetHiveChoice
       : snapshot.hives[0]?.id;
   }, [targetHiveChoice, snapshot.selectedHiveId, snapshot.hives]);
+
+  // Lookup faction counts in the selected target hive so Draft cards show live synergy completion!
+  const targetHiveFactionCounts = useMemo(() => {
+    const counts: Partial<Record<CoreCovenantId, number>> = {};
+    if (!effectiveTargetHiveId) return counts;
+    const hComp = snapshot.computedHives[effectiveTargetHiveId];
+    if (!hComp) return counts;
+    for (const c of hComp.activeCoreCovenants ?? []) {
+      counts[c.id] = c.count;
+    }
+    return counts;
+  }, [effectiveTargetHiveId, snapshot.computedHives]);
 
   const availTechs = countAvailableTechs(snapshot);
   const canBuyPointHoney = snapshot.currencies.honey >= snapshot.pricing.skillPointHoneyCost;
@@ -72,6 +73,15 @@ export function ShopView({
 
   const unlockedTechCount = snapshot.unlockedTech.length;
   const totalTechCount = snapshot.catalog.techNodes.length;
+
+  const hasFreeRefresh = snapshot.freeRefreshes > 0;
+  const canRefresh =
+    hasFreeRefresh || snapshot.currencies.honey >= snapshot.pricing.draftRefreshCostHoney;
+  const draftExpanded = snapshot.pricing.draftSlotCount >= 4 || hasTech(snapshot, 'draft_expansion');
+
+  const unlockedDirectBees = BEE_ORDER.filter((t) =>
+    hasTech(snapshot, snapshot.catalog.bees[t].unlockTech),
+  );
 
   return (
     <div className="scroll-view shop-view">
@@ -92,13 +102,16 @@ export function ShopView({
               className={`prts-btn ${availTechs > 0 ? 'prts-btn--gold' : 'prts-btn--cyan'}`}
               onClick={() => onNavigateTab('tech')}
             >
-              前往协议研发加点 {availTechs > 0 ? `(${availTechs} 项可解锁)` : `(${unlockedTechCount}/${totalTechCount})`} →
+              前往协议研发加点{' '}
+              {availTechs > 0
+                ? `(${availTechs} 项可解锁)`
+                : `(${unlockedTechCount}/${totalTechCount})`}{' '}
+              →
             </button>
           </div>
         </div>
 
         <div className="points-cards-grid">
-          {/* Honey Skill Point Card */}
           <div className="point-exchange-card is-honey chamfer-md">
             <div className="pec-left">
               <div className="pec-icon-box">
@@ -109,7 +122,7 @@ export function ShopView({
                   研发点数 +1 <span className="pec-tag is-gold">常规蜂蜜渠道</span>
                 </div>
                 <p className="pec-desc">
-                  消耗蜂蜜向罗德岛工程部采购协议研发点数，用于解锁新职业蜜蜂、精英化晋升、特殊蜂箱与蜂箱扩编。
+                  消耗蜂蜜向罗德岛工程部采购协议研发点数，用于解锁新职业蜜蜂、精英化、装备工坊与 Ave Mujica 联动协议。
                 </p>
                 <div className="pec-meta mono">
                   已通过蜂蜜购入：{snapshot.stats.skillPointsBoughtHoney} 点 · 阶梯递增定价
@@ -136,7 +149,6 @@ export function ShopView({
             </div>
           </div>
 
-          {/* Ice Honey Skill Point Card */}
           <div
             className={`point-exchange-card is-ice chamfer-md ${
               !snapshot.pricing.skillPointIceUnlocked ? 'is-locked' : ''
@@ -151,7 +163,7 @@ export function ShopView({
                   研发点数 +1 <span className="pec-tag is-ice">谢拉格冰蜜特供</span>
                 </div>
                 <p className="pec-desc">
-                  使用谢拉格冰蜂巢产出的稀缺冰蜂蜜走独立计价通道快速换取研发点数，中后期点满科技树的强力捷径！
+                  使用谢拉格冰蜂巢产出的稀缺冰蜂蜜走独立计价通道快速换取研发点数，中后期点满 18 项协议的强力捷径！
                 </p>
                 <div className="pec-meta mono">
                   {snapshot.pricing.skillPointIceUnlocked
@@ -193,132 +205,275 @@ export function ShopView({
         </div>
       </section>
 
-      {/* SECTION 2: BEE OPERATOR RECRUITMENT */}
-      <section className="shop-section">
+      {/* SECTION 2: v2.0 STRONGHOLD DRAFT RECRUITMENT (卫戍干员刷牌区 3->4 选 1) */}
+      <section className="shop-section shop-draft-section">
         <div className="section-head">
           <div>
-            <div className="pane-kicker mono">HR RECRUITMENT // GUARDIAN SWARM</div>
-            <h2 className="section-title">蜜蜂干员招募区</h2>
+            <div className="pane-kicker mono">
+              STRONGHOLD DRAFT // {snapshot.pricing.draftSlotCount}-SLOT COVENANT RECRUITMENT
+            </div>
+            <h2 className="section-title">
+              卫戍干员刷牌征召（带核心阵营 &amp; 次级特质）
+            </h2>
           </div>
 
-          <div className="recruit-target-bar">
-            <label htmlFor="recruit-hive-select" className="recruit-target-lbl">
-              招募优先派驻：
-            </label>
-            <select
-              id="recruit-hive-select"
-              className="prts-select"
-              value={targetHiveChoice}
-              onChange={(e) => setTargetHiveChoice(e.target.value)}
+          <div className="draft-toolbar">
+            <div className="recruit-target-bar">
+              <label htmlFor="recruit-hive-select" className="recruit-target-lbl">
+                派驻目标：
+              </label>
+              <select
+                id="recruit-hive-select"
+                className="prts-select"
+                value={targetHiveChoice}
+                onChange={(e) => setTargetHiveChoice(e.target.value)}
+              >
+                <option value="auto">当前选中蜂箱（满员进待命仓）</option>
+                {snapshot.hives.map((h) => {
+                  const occ = snapshot.computedHives[h.id]?.beeCount ?? 0;
+                  return (
+                    <option key={h.id} value={h.id}>
+                      {h.name} ({occ}/{HIVE_SLOTS})
+                    </option>
+                  );
+                })}
+              </select>
+            </div>
+
+            <button
+              className={`prts-btn ${snapshot.draftLocked ? 'prts-btn--gold' : 'prts-btn--ghost'} prts-btn--sm`}
+              onClick={() =>
+                onDispatch(
+                  { type: 'TOGGLE_LOCK_DRAFT' },
+                  snapshot.draftLocked ? '已解锁刷牌池' : '已锁定当前刷牌池',
+                )
+              }
+              title="锁定后当前候选项不会被自动覆盖"
             >
-              <option value="auto">当前选中蜂箱（满员进待命仓）</option>
-              {snapshot.hives.map((h) => {
-                const occ = snapshot.computedHives[h.id]?.beeCount ?? 0;
-                return (
-                  <option key={h.id} value={h.id}>
-                    {h.name} ({occ}/{HIVE_SLOTS})
-                  </option>
-                );
-              })}
-            </select>
+              {snapshot.draftLocked ? '🔒 牌池已锁定' : '🔓 锁定牌池'}
+            </button>
+
+            <button
+              className={`prts-btn ${hasFreeRefresh ? 'prts-btn--cyan' : 'prts-btn--gold'} prts-btn--sm`}
+              disabled={!canRefresh}
+              onClick={() => onDispatch({ type: 'REFRESH_DRAFT' }, '卫戍征召牌池已刷新！')}
+            >
+              {hasFreeRefresh
+                ? `↻ 免费刷新 (剩 ${snapshot.freeRefreshes} 次)`
+                : `↻ 刷新牌池 (${formatExactCost(snapshot.pricing.draftRefreshCostHoney)} 蜂蜜)`}
+            </button>
           </div>
         </div>
 
-        <div className="shop-bees-grid">
-          {BEE_ORDER.map((beeType) => {
-            const meta = snapshot.catalog.bees[beeType];
-            const unlocked = hasTech(snapshot, meta.unlockTech);
-            const price = snapshot.pricing.beeCosts[beeType];
-            const affordable = snapshot.currencies.honey >= price;
-            const owned = beeCountByType[beeType];
-            const unlockNode = meta.unlockTech
-              ? snapshot.catalog.techNodes.find((n) => n.id === meta.unlockTech)
+        {/* Helpful unlock status pills for Draft */}
+        <div className="draft-meta-bar">
+          <span className="draft-meta-note">
+            每次征召随机携带 <strong>7 大核心盟约</strong>与 <strong>13 种次级特质</strong>；每 60 秒自动补充 1 次免费刷新！
+          </span>
+          <div className="draft-meta-links">
+            {!draftExpanded && (
+              <button
+                className="draft-hint-link"
+                onClick={() => onNavigateTab('tech')}
+              >
+                🔒 解锁「卫戍补给扩编」扩容至 4 选 1 →
+              </button>
+            )}
+            {!snapshot.pricing.aveMujicaUnlocked && (
+              <button
+                className="draft-hint-link is-gothic"
+                onClick={() => onNavigateTab('tech')}
+              >
+                ♫ 解锁「颂乐人偶联动协议」招募 Ave Mujica 五人组 →
+              </button>
+            )}
+            <button
+              className="draft-hint-link is-gold"
+              onClick={() => onNavigateTab('armory')}
+            >
+              ✦ 前往装备工坊开 3 选 1 补给箱 →
+            </button>
+          </div>
+        </div>
+
+        {/* Draft Offer Cards */}
+        <div className={`draft-offers-grid slots-${snapshot.draftOffers.length}`}>
+          {snapshot.draftOffers.map((offer) => {
+            const beeMeta = snapshot.catalog.bees[offer.beeType];
+            const fMeta = snapshot.catalog.factions?.[offer.faction];
+            const subMeta = offer.subTrait
+              ? snapshot.catalog.subCovenants?.[offer.subTrait]
               : null;
+            const aveMember = offer.aveMujicaMember
+              ? snapshot.catalog.aveMujicaMembers?.[offer.aveMujicaMember]
+              : null;
+            const isAve = offer.faction === 'avemujica' || Boolean(aveMember);
+            const affordable = snapshot.currencies.honey >= offer.costHoney;
+            const hiveHasFaction = targetHiveFactionCounts[offer.faction] ?? 0;
+            const nextThresh =
+              fMeta && hiveHasFaction < fMeta.thresholds[0]
+                ? fMeta.thresholds[0]
+                : fMeta?.thresholds[1] ?? 3;
+            const accent = aveMember?.accentColor ?? fMeta?.accentColor ?? beeMeta.accentColor;
 
             return (
               <div
-                key={beeType}
-                className={`shop-bee-card ${!unlocked ? 'is-locked' : ''}`}
-                style={{ '--card-accent': meta.accentColor } as React.CSSProperties}
+                key={offer.id}
+                className={`draft-card ${isAve ? 'is-avemujica' : ''} ${
+                  offer.purchased ? 'is-purchased' : ''
+                }`}
+                style={{ '--card-accent': accent } as React.CSSProperties}
               >
-                <div className="sbc-top">
-                  <div className="sbc-sprite-box">
+                <div className="dc-head">
+                  <div className="dc-sprite-box">
                     <PixelSprite
-                      spriteId={meta.spriteId}
-                      flapSpriteId={meta.flapSpriteId}
-                      alt={meta.name}
-                      size={46}
+                      spriteId={beeSpriteId(
+                        {
+                          type: offer.beeType,
+                          faction: offer.faction,
+                          aveMujicaMember: offer.aveMujicaMember,
+                        },
+                        false,
+                      )}
+                      flapSpriteId={beeSpriteId(
+                        {
+                          type: offer.beeType,
+                          faction: offer.faction,
+                          aveMujicaMember: offer.aveMujicaMember,
+                        },
+                        true,
+                      )}
+                      alt={offer.title}
+                      size={48}
                       animateOnHover
                     />
                   </div>
-                  <div className="sbc-head-info">
-                    <div className="sbc-title-row">
-                      <span className="sbc-name">{meta.name}</span>
-                      <span className="sbc-owned mono">已拥有 {owned}</span>
-                    </div>
-                    <div className="sbc-tags">
-                      <span
-                        className="pact-badge"
-                        style={{ borderColor: meta.accentColor, color: meta.accentColor }}
-                      >
-                        {meta.pact}
-                      </span>
-                      <span className="sbc-code">{meta.codename}</span>
+                  <div className="dc-title-wrap">
+                    <div className="dc-title">{offer.title}</div>
+                    <div className="dc-sub-row">
+                      <span className="dc-archetype">{beeMeta.name}</span>
+                      {aveMember && <span className="dc-ave-stage">{aveMember.stageName}</span>}
                     </div>
                   </div>
                 </div>
 
-                <p className="sbc-desc">{meta.description}</p>
+                {/* Covenant & Sub-Trait Badges */}
+                <div className="dc-badges">
+                  <span
+                    className="dc-faction-badge"
+                    style={{ borderColor: accent, color: accent }}
+                    title={fMeta?.description}
+                  >
+                    <img
+                      src={factionSpriteSrc(offer.faction)}
+                      alt={fMeta?.name ?? offer.faction}
+                      className="px-img-14"
+                    />
+                    <span>{fMeta?.name ?? offer.faction}</span>
+                    {offer.faction !== 'rhodes' && (
+                      <small className="mono dc-hive-match">
+                        (箱内 {hiveHasFaction}/{nextThresh})
+                      </small>
+                    )}
+                  </span>
+
+                  {subMeta && (
+                    <span
+                      className="dc-sub-badge"
+                      style={{ borderColor: subMeta.accentColor, color: subMeta.accentColor }}
+                      title={subMeta.description}
+                    >
+                      ◆ {subMeta.name}
+                    </span>
+                  )}
+                </div>
+
+                <div className="dc-desc">
+                  {aveMember ? (
+                    <span className="dc-ave-quote">「{aveMember.quote}」</span>
+                  ) : subMeta ? (
+                    <span>{subMeta.description}</span>
+                  ) : (
+                    <span>{beeMeta.description}</span>
+                  )}
+                </div>
 
                 <div className="sbc-stats mono">
-                  <span>周期 {meta.baseCycleSec.toFixed(1)}s</span>
-                  <span>花蜜 {meta.baseNectar}</span>
-                  <span>花粉 {meta.basePollen}</span>
-                  <span>暴击 {formatPercent(meta.baseCritChance)}</span>
+                  <span>周期 {beeMeta.baseCycleSec.toFixed(1)}s</span>
+                  <span>花蜜 {beeMeta.baseNectar}</span>
+                  <span>花粉 {beeMeta.basePollen}</span>
+                  <span>暴击 {formatPercent(beeMeta.baseCritChance)}</span>
                 </div>
 
-                <div className="sbc-trait">
-                  <span className="sbc-trait-tag">E0</span>
-                  <span>{meta.traitSummary[0]}</span>
-                </div>
-
-                <div className="sbc-foot">
-                  {unlocked ? (
+                <div className="dc-foot">
+                  {offer.purchased ? (
+                    <span className="dc-bought-pill">✓ 已征召入队</span>
+                  ) : (
                     <>
                       <CostPills
-                        cost={{ honey: price }}
+                        cost={{ honey: offer.costHoney }}
                         currencies={snapshot.currencies}
                         compact
                       />
                       <button
-                        className="prts-btn prts-btn--gold prts-btn--sm"
+                        className={`prts-btn ${isAve ? 'prts-btn--gothic' : 'prts-btn--gold'} prts-btn--sm`}
                         disabled={!affordable}
                         onClick={() =>
                           onDispatch(
                             {
-                              type: 'RECRUIT_BEE',
-                              beeType,
+                              type: 'BUY_DRAFT_BEE',
+                              offerId: offer.id,
                               targetHiveId: effectiveTargetHiveId,
                             },
-                            `成功招募 ${meta.name}！`,
+                            `已征召「${offer.title}」入队！`,
                           )
                         }
                       >
-                        {affordable ? '招募上场' : '蜂蜜不足'}
+                        {affordable ? '征召上场' : '蜂蜜不足'}
                       </button>
                     </>
-                  ) : (
-                    <button
-                      className="prts-btn prts-btn--locked prts-btn--full prts-btn--sm"
-                      onClick={() => onNavigateTab('tech')}
-                    >
-                      🔒 需研发：{unlockNode?.name ?? meta.unlockTech} →
-                    </button>
                   )}
                 </div>
               </div>
             );
           })}
+        </div>
+
+        {/* Compact Fallback Direct Recruit Strip (保底直购基础工蜂及已解锁常规职业) */}
+        <div className="direct-recruit-strip">
+          <div className="drs-label">
+            <strong>保底常规直购</strong>
+            <span>（标准罗德岛编制，随时补充人手防卡手）</span>
+          </div>
+          <div className="drs-buttons">
+            {unlockedDirectBees.map((bType: BeeType) => {
+              const bMeta = snapshot.catalog.bees[bType];
+              const price = snapshot.pricing.beeCosts[bType];
+              const affordable = snapshot.currencies.honey >= price;
+              return (
+                <button
+                  key={bType}
+                  className="drs-btn"
+                  disabled={!affordable}
+                  onClick={() =>
+                    onDispatch(
+                      {
+                        type: 'RECRUIT_BEE',
+                        beeType: bType,
+                        targetHiveId: effectiveTargetHiveId,
+                      },
+                      `已直购 1 只 ${bMeta.name}`,
+                    )
+                  }
+                  title={`直接招募罗德岛标准 ${bMeta.name}（${formatExactCost(price)} 蜂蜜）`}
+                >
+                  <PixelSprite spriteId={bMeta.spriteId} alt={bMeta.name} size={20} />
+                  <span>{bMeta.name}</span>
+                  <span className="mono txt-gold">{formatExactCost(price)}</span>
+                </button>
+              );
+            })}
+          </div>
         </div>
       </section>
 
@@ -344,7 +499,6 @@ export function ShopView({
           </div>
         </div>
 
-        {/* Build New Hives */}
         <div className="shop-hives-grid">
           {HIVE_ORDER.map((hiveType) => {
             const meta = snapshot.catalog.hives[hiveType];
@@ -415,7 +569,7 @@ export function ShopView({
           })}
         </div>
 
-        {/* Existing Hives Retrofit (Convert Type & Install Warmer) */}
+        {/* Existing Hives Retrofit */}
         <div className="retrofit-panel">
           <div className="retrofit-head">
             <span className="retrofit-title">已建成蜂箱 · 改型升级与源石暖炉加装</span>
@@ -449,7 +603,6 @@ export function ShopView({
                   </div>
 
                   <div className="retrofit-actions">
-                    {/* Ice Hive Originium Warmer Install */}
                     {hive.type === 'ice' && (
                       <div className="retrofit-warmer-slot">
                         {hive.hasWarmer ? (
@@ -491,7 +644,6 @@ export function ShopView({
                       </div>
                     )}
 
-                    {/* Convert Buttons */}
                     {otherTypes.map((targetType: HiveType) => {
                       const tMeta = snapshot.catalog.hives[targetType];
                       const tUnlocked = hasTech(snapshot, tMeta.unlockTech);

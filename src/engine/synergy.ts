@@ -1,6 +1,6 @@
 /**
- * 4x3 Hive Tactical Grid Adjacency, Synergy Links, Frost Rates & Harvest Yield Formulas
- * Pure TypeScript, strictly implementing `docs/GAME_DESIGN.md` section 8.
+ * 4x3 Hive Tactical Grid Adjacency, Core/Sub Covenants, Equipment, FEVER, Frost & Harvest Yield Solver (v2.0)
+ * Pure TypeScript, strictly implementing `docs/GAME_DESIGN.md` §8 and `docs/GAME_DESIGN_V2.md` §1-3.
  */
 
 import {
@@ -8,12 +8,19 @@ import {
   HIVE_ROWS,
   HIVE_SLOTS,
   MAX_FLOWERS,
+  type ActiveCoreCovenantStatus,
+  type ActiveSubCovenantStatus,
   type BeeComputedStats,
   type BeeEntity,
+  type BeeVisualAura,
+  type CoreCovenantId,
+  type EquipInstance,
   type FlowerEntity,
   type FrostState,
   type HiveComputedStats,
   type HiveEntity,
+  type SoulsState,
+  type SubCovenantId,
   type SynergyLink,
   type TechNodeId,
 } from '../shared/types';
@@ -26,15 +33,26 @@ import {
   ASSIST_POLLEN_AURA,
   ASSIST_POLLEN_CAP,
   BASE_ICE_FROST_PER_SEC,
+  BONFIRE_ASH_FROST_PER_SEC,
+  BONFIRE_ASH_HONEY_MULT,
+  BONFIRE_GENTLE_THAW_PER_SEC,
+  BONFIRE_LIT_THAW_PER_SEC,
+  BONFIRE_WARM_THRESHOLD,
+  BONFIRE_WARM_YIELD_MULT,
   CHILLED_SPEED_FACTOR,
   CHILL_THRESHOLD,
+  CORE_COVENANT_IDS,
   ELITE_SPEED_MULT,
   ELITE_YIELD_MULT,
+  ESTUS_HASTE_SPEED_ADD,
   FARSIGHT_AURA_MULT,
+  FEVER_TIER1_MULT,
+  FEVER_TIER2_MULT,
   FLORAL_ABUNDANCE_PER_EXTRA_FLOWER,
   FREEZE_THRESHOLD,
   FROST_COATING_MULT,
   GAME_CATALOG,
+  INVADER_FROST_PRESSURE_PER_SEC,
   KJERAG_THERMOSTAT_MULT,
   NON_ICE_THAW_PER_SEC,
   OSMANTHUS_ASSIST_BLOOM_MULT,
@@ -47,10 +65,12 @@ import {
   STEADFAST_NEIGHBOR_SHIELD,
   STEADFAST_SHIELD_CAP,
   STEADFAST_SUN_NECTAR_BONUS,
+  SUB_COVENANT_IDS,
   SWIFT_AURA_CAP,
   SWIFT_E2_GLOBAL_SPEED,
   SWIFT_SPEED_AURA,
   SYNERGY_BOOST_AURA_MULT,
+  TERRA_CORE_FACTIONS,
   WARMER_FROST_MULT,
   WORKER_E1_PER_ALLY_BONUS,
   WORKER_E2_NECTAR_BONUS,
@@ -58,6 +78,14 @@ import {
   getBeeBaseCritMult,
   getBeeSelfFrostResist,
 } from './catalog';
+import {
+  computeBeeEquipAggregation,
+  createEmptyEquipBonuses,
+  getGrantedFactionsFromEquips,
+  getMaxEquipSlots,
+  type BeeEquipAggregation,
+} from './equipment';
+import { getDifficultyMultipliers, getEffectiveStacks } from './pricing';
 
 export interface GridCoord {
   row: number;
@@ -164,6 +192,73 @@ export function pickWeightedFlower(
   return flowers[flowers.length - 1];
 }
 
+export function getBeeEffectiveSubTraits(bee: BeeEntity): SubCovenantId[] {
+  const out: SubCovenantId[] = [];
+  if (
+    bee.type === 'swift' ||
+    bee.type === 'steadfast' ||
+    bee.type === 'assist' ||
+    bee.type === 'precision'
+  ) {
+    out.push(bee.type);
+  }
+  if (bee.subTrait && !out.includes(bee.subTrait)) {
+    out.push(bee.subTrait);
+  }
+  return out;
+}
+
+export interface AegirSharedBonuses {
+  speedAdd: number;
+  assistHoneyAdd: number;
+  assistPollenAdd: number;
+  equipHoneyDelta: number;
+  equipPollenDelta: number;
+  equipIceDelta: number;
+  critChanceAdd: number;
+  critMultAdd: number;
+}
+
+const ZERO_AEGIR_SHARE: AegirSharedBonuses = {
+  speedAdd: 0,
+  assistHoneyAdd: 0,
+  assistPollenAdd: 0,
+  equipHoneyDelta: 0,
+  equipPollenDelta: 0,
+  equipIceDelta: 0,
+  critChanceAdd: 0,
+  critMultAdd: 0,
+};
+
+export interface SoulsYieldModifiers {
+  difficultyYieldMult: number;
+  bonfireHoneyMult: number;
+  bonfireIceMult: number;
+}
+
+const DEFAULT_SOULS_YIELD_MODS: SoulsYieldModifiers = {
+  difficultyYieldMult: 1.0,
+  bonfireHoneyMult: 1.0,
+  bonfireIceMult: 1.0,
+};
+
+export interface ComputedHiveMeta {
+  coreCounts: Record<CoreCovenantId, number>;
+  coreTiers: Record<CoreCovenantId, 0 | 1 | 2>;
+  subCounts: Record<SubCovenantId, number>;
+  subTiers: Record<SubCovenantId, 0 | 1 | 2 | 3>;
+  feverActive: boolean;
+  feverTier: 0 | 1 | 2;
+  hasOblivionis: boolean;
+  hasDoloris: boolean;
+  osmanthusCount: number;
+  e2VictoriaCount: number;
+  beeEquipAgg: Record<string, BeeEquipAggregation>;
+  isSolitaryByBee: Record<string, boolean>;
+  aegirShareByBee: Record<string, AegirSharedBonuses>;
+  soulsYieldMods: SoulsYieldModifiers;
+}
+
 export interface HarvestYield {
   honey: number;
   pollen: number;
@@ -173,9 +268,7 @@ export interface HarvestYield {
 }
 
 /**
- * Compute exact single-harvest yield for one completed trip (GAME_DESIGN.md §8.3).
- * Pass `rollCrit` as `'expected'` to compute exact mathematical expectation for UI/offline rates,
- * or pass `rng` to roll an actual harvest trip.
+ * Compute exact single-harvest yield for one completed trip (v1 §8.3 + v2 §1-3).
  */
 export function computeTripYield(params: {
   bee: BeeEntity;
@@ -186,10 +279,21 @@ export function computeTripYield(params: {
   flowerCount: number;
   unlockedTech: ReadonlySet<TechNodeId>;
   hiveBloomActive: boolean;
+  hiveMeta?: ComputedHiveMeta;
   mode: { kind: 'roll'; rng: () => number } | { kind: 'expected' };
 }): HarvestYield {
-  const { bee, hive, hiveBeeCount, beeStats, flower, flowerCount, unlockedTech, hiveBloomActive, mode } =
-    params;
+  const {
+    bee,
+    hive,
+    hiveBeeCount,
+    beeStats,
+    flower,
+    flowerCount,
+    unlockedTech,
+    hiveBloomActive,
+    hiveMeta,
+    mode,
+  } = params;
 
   const beeEntry = GAME_CATALOG.bees[bee.type];
   const hiveEntry = GAME_CATALOG.hives[hive.type];
@@ -235,14 +339,138 @@ export function computeTripYield(params: {
         : 0;
   }
 
+  // v2.0 modifiers (all default to 1.0 / 0 when inactive!)
+  const isMortis = bee.aveMujicaMember === 'mortis';
+  const mortisBaseMult = isMortis ? 1.35 : 1.0;
+
+  const eq = beeStats.equipBonuses;
+  const aegirShare = hiveMeta?.aegirShareByBee[bee.id] ?? ZERO_AEGIR_SHARE;
+  const effFactions = beeStats.effectiveFactions;
+  const effSubTraits = beeStats.effectiveSubTraits;
+
+  const coreCounts = hiveMeta?.coreCounts;
+  const coreTiers = hiveMeta?.coreTiers;
+  const subCounts = hiveMeta?.subCounts;
+  const subTiers = hiveMeta?.subTiers;
+  const stacks = hive.covenantStacks ?? {};
+
+  // Rhodes baseline escort: +3% all yield per Rhodes bee in hive
+  const rhodesCount = coreCounts?.rhodes ?? 0;
+  const rhodesMult = rhodesCount > 0 ? 1 + rhodesCount * 0.03 : 1.0;
+
+  // Steadfast (3) sub-covenant: +10% nectar hive-wide
+  const steadfastSub3Nectar = (subCounts?.steadfast ?? 0) >= 3 ? 1.1 : 1.0;
+
+  // Kjerag (3/6)
+  const kjeragTier = coreTiers?.kjerag ?? 0;
+  const kjeragStackBonus = 1 + getEffectiveStacks(stacks.kjerag) * 0.015;
+  const kjeragIceBase =
+    kjeragTier >= 2 ? 2.4 * kjeragStackBonus : kjeragTier === 1 ? 1.75 * kjeragStackBonus : 1.0;
+  const kjeragFrostIce = kjeragTier >= 2 ? 1 + bee.frost * 0.012 : 1.0;
+  const kjeragFrostHoney = kjeragTier >= 2 ? 1 + bee.frost * 0.006 : 1.0;
+
+  // Victoria (3) equipped count bonus for Victoria bees
+  const victoriaTier = coreTiers?.victoria ?? 0;
+  const equippedCount = hiveMeta?.beeEquipAgg[bee.id]?.equippedCount ?? bee.equipIds.length;
+  const hasVictoria = effFactions.includes('victoria');
+  const victoriaHoney =
+    hasVictoria && victoriaTier >= 1 ? 1 + equippedCount * 0.25 : 1.0;
+  const victoriaPollen =
+    hasVictoria && victoriaTier >= 1 ? 1 + equippedCount * 0.15 : 1.0;
+
+  // Yan (3/6) stacks + Osmanthus resonance
+  const yanTier = coreTiers?.yan ?? 0;
+  const yanEffStacks = getEffectiveStacks(stacks.yan);
+  const yanHoney =
+    yanTier >= 2
+      ? 1 + yanEffStacks * 0.04
+      : yanTier === 1
+        ? 1 + yanEffStacks * 0.02
+        : 1.0;
+  const osmanthusCapped = Math.min(4, hiveMeta?.osmanthusCount ?? 0);
+  const yanOsmanthusAll = yanTier >= 2 ? 1 + osmanthusCapped * 0.1 : 1.0;
+  const yanOsmanthusPollen = yanTier >= 2 ? 1 + osmanthusCapped * 0.15 : 1.0;
+
+  // Ave Mujica (2/5) + FEVER TIME
+  const aveTier = coreTiers?.avemujica ?? 0;
+  const aveBaseMult = aveTier >= 1 ? 1.25 : 1.0;
+  const feverActive = hiveMeta?.feverActive ?? false;
+  const feverTier = hiveMeta?.feverTier ?? 0;
+  const feverAllMult = feverActive
+    ? feverTier >= 2
+      ? FEVER_TIER2_MULT
+      : FEVER_TIER1_MULT
+    : 1.0;
+  const oblivionisFeverHoney =
+    feverActive && feverTier >= 2 && hiveMeta?.hasOblivionis ? 1.15 : 1.0;
+
+  // Sub-covenant yields
+  const assistSub3Pollen = (subCounts?.assist ?? 0) >= 3 ? 1.2 : 1.0;
+  const farsightSub3Honey = (subTiers?.farsight ?? 0) >= 3 ? 1.15 : 1.0;
+
+  const assaultTier = subTiers?.assault ?? 0;
+  const assaultStacks = bee.assaultStacks ?? 0;
+  const assaultHoney =
+    effSubTraits.includes('assault') && assaultTier >= 2
+      ? 1 + assaultStacks * (assaultTier >= 3 ? 0.04 : 0.02)
+      : 1.0;
+
+  const solitaryTier = subTiers?.solitary ?? 0;
+  const isSolitary = hiveMeta?.isSolitaryByBee[bee.id] ?? false;
+  const solitaryAll =
+    effSubTraits.includes('solitary') && isSolitary && solitaryTier >= 1
+      ? solitaryTier >= 3
+        ? 2.5
+        : solitaryTier === 2
+          ? 2.0
+          : 1.65
+      : 1.0;
+
+  const arcaneTier = subTiers?.arcane ?? 0;
+  const arcanePollen =
+    effSubTraits.includes('arcane') && arcaneTier >= 1
+      ? arcaneTier >= 3
+        ? 1.75
+        : arcaneTier === 2
+          ? 1.45
+          : 1.25
+      : 1.0;
+
+  const indomitableTier = subTiers?.indomitable ?? 0;
+  let indomitableHoney = 1.0;
+  let indomitableIce = 1.0;
+  if (effSubTraits.includes('indomitable') && indomitableTier >= 1) {
+    if (indomitableTier === 1) {
+      indomitableHoney = bee.frost >= CHILL_THRESHOLD ? 1.3 : 1.0;
+    } else if (indomitableTier === 2) {
+      indomitableHoney = 1 + bee.frost * 0.009;
+      indomitableIce = 1 + bee.frost * 0.009;
+    } else {
+      const bonus = Math.max(0.35, bee.frost * 0.009);
+      indomitableHoney = 1 + bonus;
+      indomitableIce = 1 + bonus;
+    }
+  }
+
+  // Equipment + Aegir shared multipliers
+  const equipHoneyMult = eq.nectarMult + aegirShare.equipHoneyDelta;
+  const equipPollenMult = eq.pollenMult + aegirShare.equipPollenDelta;
+  const equipIceMult = eq.iceHoneyMult + aegirShare.equipIceDelta;
+
   const nectar =
-    beeEntry.baseNectar *
+    (beeEntry.baseNectar + eq.nectarFlatAdd) *
+    mortisBaseMult *
     eliteYieldMult *
     flowerNectarMult *
     floralAbundance *
     workerCollab *
     steadfastBonus *
-    workerE2Bonus;
+    workerE2Bonus *
+    steadfastSub3Nectar;
+
+  const soulsMods = hiveMeta?.soulsYieldMods ?? DEFAULT_SOULS_YIELD_MODS;
+  const sharedAllMult =
+    rhodesMult * yanOsmanthusAll * feverAllMult * solitaryAll * soulsMods.difficultyYieldMult;
 
   const honey =
     nectar *
@@ -250,10 +478,22 @@ export function computeTripYield(params: {
     (1 + beeStats.assistHoneyBuff) *
     globalTechHoney *
     bloomMult *
+    sharedAllMult *
+    soulsMods.bonfireHoneyMult *
+    kjeragFrostHoney *
+    victoriaHoney *
+    yanHoney *
+    aveBaseMult *
+    oblivionisFeverHoney *
+    farsightSub3Honey *
+    assaultHoney *
+    indomitableHoney *
+    equipHoneyMult *
     critFactor;
 
   const pollen =
     beeEntry.basePollen *
+      mortisBaseMult *
       eliteYieldMult *
       flowerPollenMult *
       floralAbundance *
@@ -262,6 +502,13 @@ export function computeTripYield(params: {
       (1 + beeStats.assistPollenBuff) *
       globalTechOther *
       bloomMult *
+      sharedAllMult *
+      victoriaPollen *
+      yanOsmanthusPollen *
+      aveBaseMult *
+      assistSub3Pollen *
+      arcanePollen *
+      equipPollenMult *
       critFactor +
     extraCritPollen;
 
@@ -273,6 +520,12 @@ export function computeTripYield(params: {
         (1 + beeStats.assistHoneyBuff * ASSIST_ICE_HONEY_WEIGHT) *
         globalTechOther *
         bloomMult *
+        sharedAllMult *
+        soulsMods.bonfireIceMult *
+        kjeragIceBase *
+        kjeragFrostIce *
+        indomitableIce *
+        equipIceMult *
         critFactor
       : 0;
 
@@ -289,6 +542,9 @@ export interface ComputedWorld {
   };
   /** Internal raw frost rate ignoring warmImmunitySec (used for offline progress calculations). */
   rawIceFrostRateByBee: Record<string, number>;
+  hiveMeta: Record<string, ComputedHiveMeta>;
+  maxFarsightTier: number;
+  maxInvestorTier: number;
 }
 
 export function computeWorldStats(
@@ -296,20 +552,77 @@ export function computeWorldStats(
   bees: BeeEntity[],
   flowers: FlowerEntity[],
   unlockedTech: ReadonlySet<TechNodeId>,
+  equipInventory: EquipInstance[] = [],
+  now = Date.now(),
   hiveBloomTimers?: ReadonlyMap<string, number>,
+  hiveFeverTiers?: ReadonlyMap<string, 1 | 2>,
+  souls?: SoulsState,
 ): ComputedWorld {
   const computedHives: Record<string, HiveComputedStats> = {};
   const computedBees: Record<string, BeeComputedStats> = {};
   const rawIceFrostRateByBee: Record<string, number> = {};
+  const hiveMetaMap: Record<string, ComputedHiveMeta> = {};
 
   let totalHoneyPerSec = 0;
   let totalPollenPerSec = 0;
   let totalIceHoneyPerSec = 0;
+  let maxFarsightTier = 0;
+  let maxInvestorTier = 0;
+
+  // Difficulty, NG+, Bonfire & Estus global modifiers
+  const diffMode = souls?.difficulty ?? 'standard';
+  const ngLevel = souls?.ngPlusLevel ?? 0;
+  const { frostMult: diffFrostMult, yieldMult: diffYieldMult } = getDifficultyMultipliers(
+    diffMode,
+    ngLevel,
+  );
+  const estusHasteActive = souls ? souls.estusHasteUntil > now : false;
+  const bonfireLitActive = souls ? souls.bonfireLitUntil > now : false;
+  const bonfireFuel = souls?.bonfireFuel ?? 100;
+
+  let bonfireHoneyMult = 1.0;
+  let bonfireIceMult = 1.0;
+  let bonfireIceFrostDelta = 0;
+  let bonfireAshNonIceFrost = 0;
+
+  if (diffMode === 'souls') {
+    if (bonfireLitActive) {
+      bonfireHoneyMult = BONFIRE_WARM_YIELD_MULT;
+      bonfireIceMult = BONFIRE_WARM_YIELD_MULT;
+      bonfireIceFrostDelta = -BONFIRE_LIT_THAW_PER_SEC;
+    } else if (bonfireFuel > 0) {
+      bonfireIceFrostDelta = -BONFIRE_GENTLE_THAW_PER_SEC;
+      if (bonfireFuel >= BONFIRE_WARM_THRESHOLD) {
+        bonfireHoneyMult = BONFIRE_WARM_YIELD_MULT;
+        bonfireIceMult = BONFIRE_WARM_YIELD_MULT;
+      }
+    } else {
+      bonfireHoneyMult = BONFIRE_ASH_HONEY_MULT;
+      bonfireIceFrostDelta = BONFIRE_ASH_FROST_PER_SEC;
+      bonfireAshNonIceFrost = BONFIRE_ASH_FROST_PER_SEC;
+    }
+  } else if (diffMode === 'standard' && bonfireLitActive) {
+    bonfireHoneyMult = BONFIRE_WARM_YIELD_MULT;
+    bonfireIceMult = BONFIRE_WARM_YIELD_MULT;
+    bonfireIceFrostDelta = -BONFIRE_LIT_THAW_PER_SEC;
+  }
+
+  const soulsYieldMods: SoulsYieldModifiers = {
+    difficultyYieldMult: diffYieldMult,
+    bonfireHoneyMult,
+    bonfireIceMult,
+  };
+
+  const equipMap = new Map<string, EquipInstance>();
+  for (const inst of equipInventory) {
+    equipMap.set(inst.id, inst);
+  }
 
   const techSynergyMult = unlockedTech.has('synergy_boost') ? SYNERGY_BOOST_AURA_MULT : 1.0;
   const techFrostMult =
     (unlockedTech.has('frost_coating') ? FROST_COATING_MULT : 1.0) *
     (unlockedTech.has('kjerag_thermostat') ? KJERAG_THERMOSTAT_MULT : 1.0);
+  const osmanthusCount = flowers.filter((f) => f.type === 'osmanthus').length;
 
   // Group deployed bees by hiveId
   const beesByHive = new Map<string, BeeEntity[]>();
@@ -336,6 +649,205 @@ export function computeWorldStats(
       }
     }
 
+    // --------------------------------------------------------
+    // Pass 1: Resolve effective factions & sub-traits (incl. Timoris moonlighting!)
+    // --------------------------------------------------------
+    const effFactionsByBee = new Map<string, CoreCovenantId[]>();
+    const effSubTraitsByBee = new Map<string, SubCovenantId[]>();
+    const preTimorisCounts: Record<CoreCovenantId, number> = {
+      rhodes: 0,
+      kjerag: 0,
+      victoria: 0,
+      kazimierz: 0,
+      yan: 0,
+      aegir: 0,
+      laterano: 0,
+      avemujica: 0,
+    };
+
+    for (const bee of hiveBees) {
+      const granted = getGrantedFactionsFromEquips(bee, equipMap);
+      const factions: CoreCovenantId[] = [bee.faction];
+      for (const gf of granted) {
+        if (!factions.includes(gf)) factions.push(gf);
+      }
+      effFactionsByBee.set(bee.id, factions);
+      effSubTraitsByBee.set(bee.id, getBeeEffectiveSubTraits(bee));
+      for (const f of factions) {
+        preTimorisCounts[f] += 1;
+      }
+    }
+
+    // Timoris (八幡海铃蜂) moonlights in the most numerous non-AveMujica faction in the hive
+    let topNonAveFaction: CoreCovenantId | null = null;
+    let topNonAveCount = 0;
+    for (const tf of TERRA_CORE_FACTIONS) {
+      if (preTimorisCounts[tf] > topNonAveCount) {
+        topNonAveCount = preTimorisCounts[tf];
+        topNonAveFaction = tf;
+      }
+    }
+    if (!topNonAveFaction && preTimorisCounts.rhodes > 0) {
+      topNonAveFaction = 'rhodes';
+    }
+    if (topNonAveFaction) {
+      for (const bee of hiveBees) {
+        if (bee.aveMujicaMember === 'timoris') {
+          const factions = effFactionsByBee.get(bee.id)!;
+          if (!factions.includes(topNonAveFaction)) {
+            factions.push(topNonAveFaction);
+          }
+        }
+      }
+    }
+
+    const coreCounts: Record<CoreCovenantId, number> = {
+      rhodes: 0,
+      kjerag: 0,
+      victoria: 0,
+      kazimierz: 0,
+      yan: 0,
+      aegir: 0,
+      laterano: 0,
+      avemujica: 0,
+    };
+    const subCounts: Record<SubCovenantId, number> = {
+      swift: 0,
+      steadfast: 0,
+      assist: 0,
+      precision: 0,
+      farsight: 0,
+      investor: 0,
+      assault: 0,
+      miracle: 0,
+      solitary: 0,
+      mastery: 0,
+      arcane: 0,
+      haste: 0,
+      indomitable: 0,
+    };
+
+    for (const bee of hiveBees) {
+      for (const f of effFactionsByBee.get(bee.id)!) {
+        coreCounts[f] += 1;
+      }
+      for (const st of effSubTraitsByBee.get(bee.id)!) {
+        subCounts[st] += 1;
+      }
+    }
+
+    const coreTiers = {} as Record<CoreCovenantId, 0 | 1 | 2>;
+    const activeCoreCovenants: ActiveCoreCovenantStatus[] = [];
+    const stacks = hive.covenantStacks ?? {};
+
+    for (const fid of CORE_COVENANT_IDS) {
+      const cat = GAME_CATALOG.factions[fid];
+      const count = coreCounts[fid];
+      const [t1, t2] = cat.thresholds;
+      const tier: 0 | 1 | 2 = count >= t2 ? 2 : count >= t1 ? 1 : 0;
+      coreTiers[fid] = tier;
+
+      if (count > 0) {
+        const stackVal = stacks[fid] ?? 0;
+        const summary =
+          tier >= 1
+            ? cat.tierDescriptions[tier - 1]
+            : `再部署 ${t1 - count} 只「${cat.name}」激活 (1) 阶盟约`;
+        activeCoreCovenants.push({
+          id: fid,
+          count,
+          tier,
+          thresholds: [t1, t2],
+          stacks: stackVal,
+          summary,
+        });
+      }
+    }
+    activeCoreCovenants.sort((a, b) => {
+      if (b.tier !== a.tier) return b.tier - a.tier;
+      if (b.count !== a.count) return b.count - a.count;
+      return a.id.localeCompare(b.id);
+    });
+
+    const subTiers = {} as Record<SubCovenantId, 0 | 1 | 2 | 3>;
+    const activeSubCovenants: ActiveSubCovenantStatus[] = [];
+
+    for (const sid of SUB_COVENANT_IDS) {
+      const cat = GAME_CATALOG.subCovenants[sid];
+      const count = subCounts[sid];
+      let tier: 0 | 1 | 2 | 3 = 0;
+      for (let i = 0; i < cat.thresholds.length; i++) {
+        if (count >= cat.thresholds[i]) {
+          tier = (i + 1) as 1 | 2 | 3;
+        }
+      }
+      subTiers[sid] = tier;
+      if (count > 0) {
+        const summary =
+          tier >= 1
+            ? cat.tierDescriptions[Math.min(tier - 1, cat.tierDescriptions.length - 1)]
+            : cat.description;
+        activeSubCovenants.push({
+          id: sid,
+          count,
+          tier,
+          thresholds: [...cat.thresholds],
+          summary,
+        });
+      }
+    }
+    activeSubCovenants.sort((a, b) => {
+      if (b.tier !== a.tier) return b.tier - a.tier;
+      if (b.count !== a.count) return b.count - a.count;
+      return a.id.localeCompare(b.id);
+    });
+
+    if (subTiers.farsight > maxFarsightTier) maxFarsightTier = subTiers.farsight;
+    if (subTiers.investor > maxInvestorTier) maxInvestorTier = subTiers.investor;
+
+    // Ave Mujica FEVER status
+    const feverActive = (hive.feverActiveUntil ?? 0) > now;
+    const feverRemainingSec = feverActive
+      ? Math.max(0, (hive.feverActiveUntil - now) / 1000)
+      : 0;
+    const recordedFeverTier = hiveFeverTiers?.get(hive.id);
+    const feverTier: 0 | 1 | 2 = feverActive
+      ? recordedFeverTier ?? (coreTiers.avemujica >= 2 ? 2 : 1)
+      : 0;
+
+    let hasOblivionis = false;
+    let hasDoloris = false;
+    let e2VictoriaCount = 0;
+    for (const bee of hiveBees) {
+      if (bee.frost >= FREEZE_THRESHOLD) continue;
+      if (bee.aveMujicaMember === 'oblivionis') hasOblivionis = true;
+      if (bee.aveMujicaMember === 'doloris') hasDoloris = true;
+      if (bee.elite >= 2 && effFactionsByBee.get(bee.id)!.includes('victoria')) {
+        e2VictoriaCount += 1;
+      }
+    }
+
+    // --------------------------------------------------------
+    // Pass 2: Equipment aggregation & 4x3 Neighbor Auras
+    // --------------------------------------------------------
+    const victoriaTier2Active = coreTiers.victoria >= 2;
+    const victoriaStackBonus =
+      coreTiers.victoria >= 1 ? 1 + getEffectiveStacks(stacks.victoria) * 0.01 : 1.0;
+
+    const beeEquipAgg: Record<string, BeeEquipAggregation> = {};
+    const isSolitaryByBee: Record<string, boolean> = {};
+
+    for (const bee of hiveBees) {
+      const slot = bee.slotIndex!;
+      const hasVic = effFactionsByBee.get(bee.id)!.includes('victoria');
+      beeEquipAgg[bee.id] = computeBeeEquipAggregation(bee, equipMap, {
+        victoriaTier2Active,
+        victoriaStackMult: hasVic ? victoriaStackBonus : 1.0,
+        feverActive,
+      });
+      isSolitaryByBee[bee.id] = getCardinalNeighbors(slot).every((nSlot) => !slotMap.has(nSlot));
+    }
+
     const swiftCount = hiveBees.filter((b) => b.type === 'swift').length;
     const swiftTier3Active = swiftCount >= 3;
     const auraMult =
@@ -350,15 +862,16 @@ export function computeWorldStats(
     }
 
     const rawSwiftAura = new Float64Array(HIVE_SLOTS);
+    const rawEquipNeighborSpeed = new Float64Array(HIVE_SLOTS);
     const rawAssistHoney = new Float64Array(HIVE_SLOTS);
     const rawAssistPollen = new Float64Array(HIVE_SLOTS);
     const rawPrecisionCritChance = new Float64Array(HIVE_SLOTS);
     const rawPrecisionCritMult = new Float64Array(HIVE_SLOTS);
     const rawSteadfastShield = new Float64Array(HIVE_SLOTS);
     const e2SteadfastThaw = new Float64Array(HIVE_SLOTS);
+    const moltenNeighborThaw = new Float64Array(HIVE_SLOTS);
     const synergyLinks: SynergyLink[] = [];
 
-    // Iterate slots 0..11 in deterministic order
     for (let fromSlot = 0; fromSlot < HIVE_SLOTS; fromSlot++) {
       const source = slotMap.get(fromSlot);
       if (!source || source.frost >= FREEZE_THRESHOLD) continue;
@@ -411,10 +924,107 @@ export function computeWorldStats(
           }
         }
       }
+
+      // Equipment neighbor auras (advanced wing, base/advanced shield, molten_shield)
+      const agg = beeEquipAgg[source.id];
+      if (agg.neighborSpeed4 > 0) {
+        for (const toSlot of getCardinalNeighbors(fromSlot)) {
+          rawEquipNeighborSpeed[toSlot] += agg.neighborSpeed4;
+        }
+      }
+      if (agg.neighborShield4 > 0) {
+        for (const toSlot of getCardinalNeighbors(fromSlot)) {
+          rawSteadfastShield[toSlot] += agg.neighborShield4;
+        }
+      }
+      if (agg.neighborShield8 > 0 || agg.neighborThaw8 > 0) {
+        for (const toSlot of getEightNeighbors(fromSlot)) {
+          rawSteadfastShield[toSlot] += agg.neighborShield8;
+          moltenNeighborThaw[toSlot] += agg.neighborThaw8;
+        }
+      }
     }
 
+    // --------------------------------------------------------
+    // Pass 3: Aegir (3/6) Deep-Sea Non-Recursive Aura & Equip Sharing
+    // --------------------------------------------------------
+    const aegirShareByBee: Record<string, AegirSharedBonuses> = {};
+    const aegirTier = coreTiers.aegir;
+    if (aegirTier >= 1) {
+      const baseShare = aegirTier >= 2 ? 0.55 : 0.35;
+      const stackShare = Math.min(0.15, getEffectiveStacks(stacks.aegir) * 0.003);
+      const shareRatio = baseShare + stackShare;
+
+      const activeAegirBees = hiveBees.filter(
+        (b) => b.frost < FREEZE_THRESHOLD && effFactionsByBee.get(b.id)!.includes('aegir'),
+      );
+      if (activeAegirBees.length >= 2) {
+        for (const target of activeAegirBees) {
+          let sumSpeed = 0;
+          let sumAssistH = 0;
+          let sumAssistP = 0;
+          let sumEqH = 0;
+          let sumEqP = 0;
+          let sumEqIce = 0;
+          let sumCritC = 0;
+          let sumCritM = 0;
+          const otherCount = activeAegirBees.length - 1;
+
+          for (const other of activeAegirBees) {
+            if (other.id === target.id) continue;
+            const oSlot = other.slotIndex!;
+            const oEq = beeEquipAgg[other.id].bonuses;
+            sumSpeed += Math.min(SWIFT_AURA_CAP, rawSwiftAura[oSlot]) + oEq.speedAdd;
+            sumAssistH += Math.min(ASSIST_HONEY_CAP, rawAssistHoney[oSlot]);
+            sumAssistP += Math.min(ASSIST_POLLEN_CAP, rawAssistPollen[oSlot]);
+            sumEqH += oEq.nectarMult - 1;
+            sumEqP += oEq.pollenMult - 1;
+            sumEqIce += oEq.iceHoneyMult - 1;
+            sumCritC += rawPrecisionCritChance[oSlot] + oEq.critChanceAdd;
+            sumCritM += rawPrecisionCritMult[oSlot] + oEq.critMultAdd;
+          }
+
+          aegirShareByBee[target.id] = {
+            speedAdd: (sumSpeed / otherCount) * shareRatio,
+            assistHoneyAdd: (sumAssistH / otherCount) * shareRatio,
+            assistPollenAdd: (sumAssistP / otherCount) * shareRatio,
+            equipHoneyDelta: (sumEqH / otherCount) * shareRatio,
+            equipPollenDelta: (sumEqP / otherCount) * shareRatio,
+            equipIceDelta: (sumEqIce / otherCount) * shareRatio,
+            critChanceAdd: (sumCritC / otherCount) * shareRatio,
+            critMultAdd: (sumCritM / otherCount) * shareRatio,
+          };
+        }
+      }
+    }
+
+    const hiveMeta: ComputedHiveMeta = {
+      coreCounts,
+      coreTiers,
+      subCounts,
+      subTiers,
+      feverActive,
+      feverTier,
+      hasOblivionis,
+      hasDoloris,
+      osmanthusCount,
+      e2VictoriaCount,
+      beeEquipAgg,
+      isSolitaryByBee,
+      aegirShareByBee,
+      soulsYieldMods,
+    };
+    hiveMetaMap[hive.id] = hiveMeta;
+
+    // --------------------------------------------------------
+    // Pass 4: Per-Bee Effective Speed, Frost, Crit & Expected /s Rates
+    // --------------------------------------------------------
     const warmerMult = hive.hasWarmer && hive.warmerOn ? WARMER_FROST_MULT : 1.0;
     const hiveBloomActive = (hiveBloomTimers?.get(hive.id) ?? 0) > 0;
+    const steadfastSub3FrostMult = subCounts.steadfast >= 3 ? 0.85 : 1.0;
+    const rhodesTier2FrostMult = coreTiers.rhodes >= 2 ? 0.9 : 1.0;
+    const hasteHiveSpeedAdd =
+      subTiers.haste >= 3 ? 0.2 : subTiers.haste === 2 ? 0.1 : 0;
 
     let hiveHoneyPerSec = 0;
     let hivePollenPerSec = 0;
@@ -429,48 +1039,176 @@ export function computeWorldStats(
       if (frostState === 'frozen') frozenCount += 1;
       else if (frostState === 'chilled') chilledCount += 1;
 
+      const effFactions = effFactionsByBee.get(bee.id)!;
+      const effSubTraits = effSubTraitsByBee.get(bee.id)!;
+      const agg = beeEquipAgg[bee.id];
+      const eq = agg.bonuses;
+      const aegirShare = aegirShareByBee[bee.id] ?? ZERO_AEGIR_SHARE;
+
+      const isKjerag = effFactions.includes('kjerag');
+      const isKazimierz = effFactions.includes('kazimierz');
+      const isAve = effFactions.includes('avemujica');
+      const isAegir = effFactions.includes('aegir');
+      const isIndomitable = effSubTraits.includes('indomitable');
+      const isAssault = effSubTraits.includes('assault');
+      const isSolitaryTrait = effSubTraits.includes('solitary');
+      const isHaste = effSubTraits.includes('haste');
+      const isSolitaryActive = isSolitaryTrait && isSolitaryByBee[bee.id];
+
       const swiftAura = Math.min(SWIFT_AURA_CAP, rawSwiftAura[slot]);
       const swiftGlobal = activeE2SwiftCount * SWIFT_E2_GLOBAL_SPEED;
+
+      // Speed bonuses from v2.0 covenants, equipment & Estus Surge
+      let extraSpeedAdd =
+        eq.speedAdd +
+        rawEquipNeighborSpeed[slot] +
+        hasteHiveSpeedAdd +
+        aegirShare.speedAdd +
+        (estusHasteActive ? ESTUS_HASTE_SPEED_ADD : 0);
+
+      if (isKazimierz && coreTiers.kazimierz >= 1) {
+        const kazStackSpeed = Math.min(0.35, getEffectiveStacks(stacks.kazimierz) * 0.005);
+        extraSpeedAdd += (coreTiers.kazimierz >= 2 ? 0.45 : 0.25) + kazStackSpeed;
+      }
+      if (isAve && hasDoloris) {
+        extraSpeedAdd += 0.12;
+      }
+      if (isAssault && subTiers.assault >= 1) {
+        const aStacks = bee.assaultStacks ?? 0;
+        const perStack =
+          subTiers.assault >= 3 ? 0.04 : subTiers.assault === 2 ? 0.03 : 0.02;
+        extraSpeedAdd += 0.12 + aStacks * perStack;
+      }
+      if (isSolitaryActive && subTiers.solitary >= 1) {
+        extraSpeedAdd +=
+          subTiers.solitary >= 3 ? 0.6 : subTiers.solitary === 2 ? 0.4 : 0.25;
+      }
+      if (isHaste && subTiers.haste >= 1) {
+        extraSpeedAdd +=
+          subTiers.haste >= 3 ? 0.18 : subTiers.haste === 2 ? 0.12 : 0.08;
+      }
+
+      const ignoreChillSlow =
+        coreTiers.kjerag >= 2 ||
+        (coreTiers.avemujica >= 1 && isAve) ||
+        (subTiers.indomitable >= 1 && isIndomitable);
+
       const chillFactor =
-        frostState === 'frozen' ? 0 : frostState === 'chilled' ? CHILLED_SPEED_FACTOR : 1.0;
+        frostState === 'frozen'
+          ? 0
+          : frostState === 'chilled' && !ignoreChillSlow
+            ? CHILLED_SPEED_FACTOR
+            : 1.0;
 
       const effectiveSpeedMult =
-        ELITE_SPEED_MULT[bee.elite] * (1 + swiftAura + swiftGlobal) * chillFactor;
+        ELITE_SPEED_MULT[bee.elite] * (1 + swiftAura + swiftGlobal + extraSpeedAdd) * chillFactor;
       const effectiveCycleSec =
         effectiveSpeedMult > 0 ? beeEntry.baseCycleSec / effectiveSpeedMult : Infinity;
 
       const assistHoneyBuff = Math.min(
         ASSIST_HONEY_CAP,
-        rawAssistHoney[slot] + activeE2AssistCount * ASSIST_E2_GLOBAL_HONEY,
+        rawAssistHoney[slot] +
+          activeE2AssistCount * ASSIST_E2_GLOBAL_HONEY +
+          aegirShare.assistHoneyAdd,
       );
       const assistPollenBuff = Math.min(
         ASSIST_POLLEN_CAP,
-        rawAssistPollen[slot] + activeE2AssistCount * ASSIST_E2_GLOBAL_POLLEN,
+        rawAssistPollen[slot] +
+          activeE2AssistCount * ASSIST_E2_GLOBAL_POLLEN +
+          aegirShare.assistPollenAdd,
       );
+
+      // Crit calculation
+      let extraCritChance = eq.critChanceAdd + aegirShare.critChanceAdd;
+      let extraCritMult = eq.critMultAdd + aegirShare.critMultAdd;
+      if (isKazimierz && coreTiers.kazimierz >= 1) {
+        extraCritChance += coreTiers.kazimierz >= 2 ? 0.25 : 0.15;
+        extraCritMult += coreTiers.kazimierz >= 2 ? 0.75 : 0.35;
+      }
+      if (bee.aveMujicaMember === 'amoris') {
+        extraCritChance += 0.18;
+      }
+      if (isSolitaryActive && subTiers.solitary >= 3) {
+        extraCritChance += 0.25;
+      }
+      if (isAssault && subTiers.assault >= 3 && (bee.assaultStacks ?? 0) >= 20) {
+        extraCritChance += 0.15;
+      }
+      if (subCounts.precision >= 3) {
+        extraCritMult += 0.35;
+      }
 
       const critChance = Math.min(
         PRECISION_CRIT_CHANCE_CAP,
-        getBeeBaseCritChance(bee.type, bee.elite) + rawPrecisionCritChance[slot],
+        getBeeBaseCritChance(bee.type, bee.elite) + rawPrecisionCritChance[slot] + extraCritChance,
       );
-      const critMult = getBeeBaseCritMult(bee.type, bee.elite) + rawPrecisionCritMult[slot];
+      const critMult =
+        getBeeBaseCritMult(bee.type, bee.elite) + rawPrecisionCritMult[slot] + extraCritMult;
+
+      // Frost calculation (with Difficulty, NG+, Bonfire, Estus & Invader pressure)
+      const invaderPressure =
+        souls?.invader && souls.invader.targetHiveId === hive.id
+          ? INVADER_FROST_PRESSURE_PER_SEC
+          : 0;
 
       let netFrostPerSec = 0;
       if (hive.type === 'ice') {
-        const selfResist = getBeeSelfFrostResist(bee.type, bee.elite);
+        const selfResist = Math.min(
+          0.95,
+          getBeeSelfFrostResist(bee.type, bee.elite) + eq.frostResistAdd,
+        );
         const neighborShield = Math.min(STEADFAST_SHIELD_CAP, rawSteadfastShield[slot]);
-        const thaw = e2SteadfastThaw[slot];
+        const kjeragResistMult = coreTiers.kjerag >= 1 && isKjerag ? 0.55 : 1.0;
+        const activeThaw =
+          e2SteadfastThaw[slot] +
+          moltenNeighborThaw[slot] +
+          eq.hiveWarmPerSec +
+          (bonfireIceFrostDelta < 0 ? -bonfireIceFrostDelta : 0);
+        const extraCold =
+          (bonfireIceFrostDelta > 0 ? bonfireIceFrostDelta : 0) + invaderPressure;
+
         const rawNetFrost =
           BASE_ICE_FROST_PER_SEC *
+            diffFrostMult *
             (1 - selfResist) *
             (1 - neighborShield) *
+            kjeragResistMult *
+            steadfastSub3FrostMult *
+            rhodesTier2FrostMult *
             warmerMult *
-            techFrostMult -
-          thaw;
+            techFrostMult +
+          extraCold -
+          activeThaw;
         rawIceFrostRateByBee[bee.id] = rawNetFrost;
-        netFrostPerSec = bee.warmImmunitySec > 0 ? Math.min(0, -thaw) : rawNetFrost;
+
+        if ((feverActive && feverTier >= 2) || estusHasteActive) {
+          netFrostPerSec = activeThaw > 0 ? -activeThaw : 0;
+        } else {
+          netFrostPerSec =
+            bee.warmImmunitySec > 0 ? (activeThaw > 0 ? -activeThaw : 0) : rawNetFrost;
+        }
+        if (Object.is(netFrostPerSec, -0)) netFrostPerSec = 0;
+      } else if (bonfireAshNonIceFrost > 0 && !estusHasteActive && !(feverActive && feverTier >= 2)) {
+        rawIceFrostRateByBee[bee.id] = bonfireAshNonIceFrost;
+        netFrostPerSec = bee.warmImmunitySec > 0 ? 0 : bonfireAshNonIceFrost;
       } else {
         rawIceFrostRateByBee[bee.id] = -NON_ICE_THAW_PER_SEC;
         netFrostPerSec = bee.frost > 0 ? -NON_ICE_THAW_PER_SEC : 0;
+      }
+
+      // Visual aura priority: gothic > radiant > molten > tidal > gold > none
+      let visualAura: BeeVisualAura = agg.equipVisualAura;
+      if (isAve || bee.aveMujicaMember != null) {
+        visualAura = 'gothic';
+      } else if (visualAura === 'none' && isAegir && coreTiers.aegir >= 2) {
+        visualAura = 'tidal';
+      } else if (
+        visualAura === 'none' &&
+        coreTiers.victoria >= 1 &&
+        effFactions.includes('victoria') &&
+        agg.equippedCount > 0
+      ) {
+        visualAura = 'gold';
       }
 
       const preliminaryStats: BeeComputedStats = {
@@ -487,6 +1225,12 @@ export function computeWorldStats(
         estHoneyPerSec: 0,
         estPollenPerSec: 0,
         estIceHoneyPerSec: 0,
+        effectiveFactions: [...effFactions],
+        effectiveSubTraits: [...effSubTraits],
+        maxEquipSlots: getMaxEquipSlots(bee.elite),
+        equipBonuses: eq,
+        hasAdvancedOrComboEquip: agg.hasAdvancedOrComboEquip,
+        visualAura,
       };
 
       if (Number.isFinite(effectiveCycleSec) && effectiveCycleSec > 0) {
@@ -500,6 +1244,7 @@ export function computeWorldStats(
             flowerCount: 0,
             unlockedTech,
             hiveBloomActive,
+            hiveMeta,
             mode: { kind: 'expected' },
           });
           preliminaryStats.estHoneyPerSec = y.honey / effectiveCycleSec;
@@ -521,6 +1266,7 @@ export function computeWorldStats(
               flowerCount: flowers.length,
               unlockedTech,
               hiveBloomActive,
+              hiveMeta,
               mode: { kind: 'expected' },
             });
             totalW += w;
@@ -553,6 +1299,12 @@ export function computeWorldStats(
       estPollenPerSec: hivePollenPerSec,
       estIceHoneyPerSec: hiveIceHoneyPerSec,
       synergyLinks,
+      activeCoreCovenants,
+      activeSubCovenants,
+      fever: hive.fever ?? 0,
+      feverActive,
+      feverRemainingSec,
+      covenantStacks: { ...(hive.covenantStacks ?? {}) },
     };
 
     totalHoneyPerSec += hiveHoneyPerSec;
@@ -564,8 +1316,24 @@ export function computeWorldStats(
   for (const bee of benchBees) {
     const beeEntry = GAME_CATALOG.bees[bee.type];
     const frostState = getFrostState(bee.frost);
-    const baseSpeed = ELITE_SPEED_MULT[bee.elite];
+    const agg = computeBeeEquipAggregation(bee, equipMap, {
+      victoriaTier2Active: false,
+      victoriaStackMult: 1.0,
+      feverActive: false,
+    });
+    const eq = agg.bonuses;
+    const effFactions: CoreCovenantId[] = [bee.faction];
+    for (const gf of eq.grantedFactions) {
+      if (!effFactions.includes(gf)) effFactions.push(gf);
+    }
+    const baseSpeed = ELITE_SPEED_MULT[bee.elite] * (1 + eq.speedAdd);
     rawIceFrostRateByBee[bee.id] = -NON_ICE_THAW_PER_SEC;
+
+    let visualAura: BeeVisualAura = agg.equipVisualAura;
+    if (effFactions.includes('avemujica') || bee.aveMujicaMember != null) {
+      visualAura = 'gothic';
+    }
+
     computedBees[bee.id] = {
       beeId: bee.id,
       frostState,
@@ -574,12 +1342,21 @@ export function computeWorldStats(
       swiftAura: 0,
       assistHoneyBuff: 0,
       assistPollenBuff: 0,
-      critChance: getBeeBaseCritChance(bee.type, bee.elite),
-      critMult: getBeeBaseCritMult(bee.type, bee.elite),
+      critChance: Math.min(
+        PRECISION_CRIT_CHANCE_CAP,
+        getBeeBaseCritChance(bee.type, bee.elite) + eq.critChanceAdd,
+      ),
+      critMult: getBeeBaseCritMult(bee.type, bee.elite) + eq.critMultAdd,
       netFrostPerSec: bee.frost > 0 ? -NON_ICE_THAW_PER_SEC : 0,
       estHoneyPerSec: 0,
       estPollenPerSec: 0,
       estIceHoneyPerSec: 0,
+      effectiveFactions: effFactions,
+      effectiveSubTraits: getBeeEffectiveSubTraits(bee),
+      maxEquipSlots: getMaxEquipSlots(bee.elite),
+      equipBonuses: eq ?? createEmptyEquipBonuses(),
+      hasAdvancedOrComboEquip: agg.hasAdvancedOrComboEquip,
+      visualAura,
     };
   }
 
@@ -592,5 +1369,8 @@ export function computeWorldStats(
       iceHoneyPerSec: totalIceHoneyPerSec,
     },
     rawIceFrostRateByBee,
+    hiveMeta: hiveMetaMap,
+    maxFarsightTier,
+    maxInvestorTier,
   };
 }

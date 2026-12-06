@@ -1,10 +1,12 @@
 /**
- * Compact Draggable Arknights PRTS Mini HUD Pill (`#overlay-hud`).
+ * Compact Draggable Arknights PRTS Mini HUD Pill (`#overlay-hud`, v2.0).
  * Displays live Honey / Ice Honey / Skill Points, urgent Ice Hive freeze-alert badge,
- * PRTS Terminal launcher, Layout Lock toggle, and Click-Through Lock toggle.
+ * pulsing Ave Mujica FEVER badge, Armory quick launcher, PRTS Terminal launcher,
+ * Layout Lock toggle, and Click-Through Lock toggle.
  */
 
 import { ICON_SPRITES } from '../shared/assets';
+import type { PanelTabId } from '../shared/ipc';
 import type { GameSnapshot } from '../shared/types';
 import type { SpriteBank } from './sprites';
 import { formatAmount } from './vfx';
@@ -17,8 +19,11 @@ interface SavedHudPos {
 }
 
 export interface OverlayHudCallbacks {
-  onOpenPanel: (tab: 'hives' | 'shop' | 'tech', hiveId?: string) => void;
+  onOpenPanel: (tab: PanelTabId, hiveId?: string) => void;
   onJumpToFreezingHive: (hiveId: string) => void;
+  onTriggerFever: (hiveId: string, isActive: boolean) => void;
+  onDrinkEstus: () => void;
+  onStrikeInvader: () => void;
   onToggleClickThroughLock: () => void;
   onToggleLayoutLock: () => void;
   onDragStateChanged: (dragging: boolean) => void;
@@ -39,10 +44,20 @@ export class OverlayHud {
   private readonly pointItem: HTMLButtonElement;
   private readonly pointValEl: HTMLSpanElement;
 
+  private readonly feverBtn: HTMLButtonElement;
+  private readonly feverTextEl: HTMLSpanElement;
+
   private readonly frostAlertBtn: HTMLButtonElement;
   private readonly frostAlertTextEl: HTMLSpanElement;
 
+  private readonly estusBtn: HTMLButtonElement;
+  private readonly estusTextEl: HTMLSpanElement;
+
+  private readonly invaderBtn: HTMLButtonElement;
+  private readonly invaderTextEl: HTMLSpanElement;
+
   private readonly openPanelBtn: HTMLButtonElement;
+  private readonly armoryBtn: HTMLButtonElement;
   private readonly layoutLockBtn: HTMLButtonElement;
   private readonly clickLockBtn: HTMLButtonElement;
   private readonly collapseBtn: HTMLButtonElement;
@@ -50,6 +65,8 @@ export class OverlayHud {
 
   private snapshot: GameSnapshot | null = null;
   private coldestHiveId: string | null = null;
+  private feverHiveId: string | null = null;
+  private feverIsActive = false;
   private collapsed = false;
 
   private dragging = false;
@@ -122,6 +139,17 @@ export class OverlayHud {
     resGroup.append(this.honeyItem, this.iceItem, this.pointItem);
     this.pill.appendChild(resGroup);
 
+    // Ave Mujica FEVER Badge (visible when any hive is FEVER active or ready >= 80%)
+    this.feverBtn = document.createElement('button');
+    this.feverBtn.type = 'button';
+    this.feverBtn.className = 'prts-hud-fever is-hidden';
+    this.feverTextEl = document.createElement('span');
+    this.feverBtn.append(
+      this.createIcon(sprites.getUrl(ICON_SPRITES.fever), 'FEVER'),
+      this.feverTextEl,
+    );
+    this.pill.appendChild(this.feverBtn);
+
     // Freeze Alert Badge (appears when Ice Hive bees are chilled/frozen)
     this.frostAlertBtn = document.createElement('button');
     this.frostAlertBtn.type = 'button';
@@ -130,9 +158,34 @@ export class OverlayHud {
     this.frostAlertBtn.appendChild(this.frostAlertTextEl);
     this.pill.appendChild(this.frostAlertBtn);
 
-    // Quick toggle buttons
+    // Soulsborne Estus Honey Flask quick-drink button (visible in 'souls' or when Estus/Invader active)
+    this.estusBtn = document.createElement('button');
+    this.estusBtn.type = 'button';
+    this.estusBtn.className = 'prts-hud-estus is-hidden';
+    this.estusTextEl = document.createElement('span');
+    this.estusBtn.append(
+      this.createIcon(sprites.getUrl(ICON_SPRITES.estus), '原素蜜瓶'),
+      this.estusTextEl,
+    );
+    this.pill.appendChild(this.estusBtn);
+
+    // Soulsborne Dark Spirit Invasion pulsing alert button
+    this.invaderBtn = document.createElement('button');
+    this.invaderBtn.type = 'button';
+    this.invaderBtn.className = 'prts-hud-invader is-hidden';
+    this.invaderTextEl = document.createElement('span');
+    this.invaderBtn.appendChild(this.invaderTextEl);
+    this.pill.appendChild(this.invaderBtn);
+
+    // Quick toggle & Armory buttons
     const actionsGroup = document.createElement('div');
     actionsGroup.className = 'prts-hud-actions';
+
+    this.armoryBtn = document.createElement('button');
+    this.armoryBtn.type = 'button';
+    this.armoryBtn.className = 'prts-hud-icon-btn prts-hud-armory';
+    this.armoryBtn.title = '打开装备工坊与补给箱';
+    this.armoryBtn.appendChild(this.createIcon(sprites.getUrl(ICON_SPRITES.crate), '装备工坊'));
 
     this.layoutLockBtn = document.createElement('button');
     this.layoutLockBtn.type = 'button';
@@ -152,7 +205,7 @@ export class OverlayHud {
     this.collapseBtn.textContent = '▸';
     this.collapseBtn.title = '收起 / 展开迷你栏';
 
-    actionsGroup.append(this.layoutLockBtn, this.clickLockBtn, this.collapseBtn);
+    actionsGroup.append(this.armoryBtn, this.layoutLockBtn, this.clickLockBtn, this.collapseBtn);
     this.pill.appendChild(actionsGroup);
 
     // Click-through lock status indicator
@@ -176,6 +229,9 @@ export class OverlayHud {
     this.openPanelBtn.addEventListener('click', () => {
       this.callbacks.onOpenPanel('hives');
     });
+    this.armoryBtn.addEventListener('click', () => {
+      this.callbacks.onOpenPanel('armory');
+    });
     this.honeyItem.addEventListener('click', () => {
       this.callbacks.onOpenPanel('shop');
     });
@@ -185,12 +241,25 @@ export class OverlayHud {
     this.pointItem.addEventListener('click', () => {
       this.callbacks.onOpenPanel('tech');
     });
+    this.feverBtn.addEventListener('click', () => {
+      if (this.feverHiveId) {
+        this.callbacks.onTriggerFever(this.feverHiveId, this.feverIsActive);
+      } else {
+        this.callbacks.onOpenPanel('hives');
+      }
+    });
     this.frostAlertBtn.addEventListener('click', () => {
       if (this.coldestHiveId) {
         this.callbacks.onJumpToFreezingHive(this.coldestHiveId);
       } else {
         this.callbacks.onOpenPanel('hives');
       }
+    });
+    this.estusBtn.addEventListener('click', () => {
+      this.callbacks.onDrinkEstus();
+    });
+    this.invaderBtn.addEventListener('click', () => {
+      this.callbacks.onStrikeInvader();
     });
     this.layoutLockBtn.addEventListener('click', () => {
       this.callbacks.onToggleLayoutLock();
@@ -271,7 +340,7 @@ export class OverlayHud {
     this.honeyValEl.textContent = formatAmount(Math.floor(snapshot.currencies.honey));
     this.honeyItem.title = `蜂蜜 ${Math.floor(snapshot.currencies.honey)}（+${formatAmount(snapshot.rates.honeyPerSec)}/s）· 点击打开采购中心`;
 
-    // Ice Honey (visible once Ice Hive unlocked or any ice honey owned/produced)
+    // Ice Honey
     const hasIceContext =
       snapshot.currencies.iceHoney > 0 ||
       snapshot.rates.iceHoneyPerSec > 0 ||
@@ -287,7 +356,60 @@ export class OverlayHud {
     this.pointItem.classList.toggle('has-points', pts > 0);
     this.pointItem.title = `研发点数 ${pts} · 点击前往协议研发加点`;
 
-    // Freeze Alert Detection (find the most urgent Ice Hive!)
+    // Armory button pending 3-pick-1 crate glow
+    const hasPendingChoices =
+      Array.isArray(snapshot.pendingEquipChoices) && snapshot.pendingEquipChoices.length > 0;
+    this.armoryBtn.classList.toggle('has-pending', hasPendingChoices);
+    this.armoryBtn.title = hasPendingChoices
+      ? '装备工坊（有待选的 3 选 1 装备补给箱！）'
+      : '打开装备工坊与合成台';
+
+    // Ave Mujica FEVER Detection (prioritize active stage, then ready >= 80 / >= 100)
+    let bestFeverHiveId: string | null = null;
+    let bestFeverActive = false;
+    let bestFeverRemaining = 0;
+    let bestFeverGauge = 0;
+
+    for (const hive of snapshot.hives) {
+      const stats = snapshot.computedHives[hive.id];
+      const active = Boolean(stats?.feverActive);
+      const rem = stats?.feverRemainingSec ?? 0;
+      const gauge = stats?.fever ?? hive.fever ?? 0;
+
+      if (active) {
+        if (!bestFeverActive || rem > bestFeverRemaining) {
+          bestFeverActive = true;
+          bestFeverRemaining = rem;
+          bestFeverHiveId = hive.id;
+          bestFeverGauge = 100;
+        }
+      } else if (!bestFeverActive && gauge >= 80 && gauge > bestFeverGauge) {
+        bestFeverGauge = gauge;
+        bestFeverHiveId = hive.id;
+      }
+    }
+
+    this.feverHiveId = bestFeverHiveId;
+    this.feverIsActive = bestFeverActive;
+
+    const showFever = bestFeverHiveId !== null;
+    this.feverBtn.classList.toggle('is-hidden', !showFever);
+    this.feverBtn.classList.toggle('is-active-stage', bestFeverActive);
+    this.feverBtn.classList.toggle('is-ready', !bestFeverActive && showFever);
+
+    if (showFever) {
+      if (bestFeverActive) {
+        const sec = Math.max(1, Math.ceil(bestFeverRemaining));
+        this.feverTextEl.textContent = `FEVER ${sec}s`;
+        this.feverBtn.title = `颂乐人偶 FEVER TIME 演出中（剩余 ${sec}s）· 点击查看蜂箱`;
+      } else {
+        this.feverTextEl.textContent =
+          bestFeverGauge >= 100 ? 'FEVER!' : `FEVER ${Math.floor(bestFeverGauge)}%`;
+        this.feverBtn.title = 'FEVER 充能就绪！点击立即触发 FEVER 狂潮！';
+      }
+    }
+
+    // Freeze Alert Detection
     let totalFrozen = 0;
     let totalChilled = 0;
     let worstHiveId: string | null = null;
@@ -319,12 +441,57 @@ export class OverlayHud {
           : `${totalChilled} 只蜜蜂处于寒冷状态，点击查看冰蜂巢`;
     }
 
+    // Soulsborne Estus Flask & Dark Spirit Invader HUD controls
+    const souls = snapshot.souls;
+    if (souls) {
+      const estusActive = souls.estusHasteUntil > snapshot.now;
+      const estusCdSec = Math.max(0, Math.ceil((souls.estusCooldownUntil - snapshot.now) / 1000));
+      const showEstus =
+        souls.difficulty === 'souls' ||
+        estusActive ||
+        souls.invader !== null ||
+        souls.estusCharges < souls.estusMaxCharges;
+
+      this.estusBtn.classList.toggle('is-hidden', !showEstus);
+      this.estusBtn.classList.toggle('is-surging', estusActive);
+      this.estusBtn.classList.toggle('is-empty', souls.estusCharges <= 0 && !estusActive);
+      this.estusBtn.classList.toggle('is-cooling', estusCdSec > 0 && !estusActive);
+
+      if (showEstus) {
+        if (estusActive) {
+          const rem = Math.max(1, Math.ceil((souls.estusHasteUntil - snapshot.now) / 1000));
+          this.estusTextEl.textContent = `${rem}s`;
+          this.estusBtn.title = `原素澎湃生效中（全箱抗寒 +50% 速，剩余 ${rem}s）`;
+        } else if (estusCdSec > 0) {
+          this.estusTextEl.textContent = `${estusCdSec}s`;
+          this.estusBtn.title = `原素蜜瓶冷却中（${estusCdSec}s），剩余 ${souls.estusCharges}/${souls.estusMaxCharges} 瓶`;
+        } else {
+          this.estusTextEl.textContent = `${souls.estusCharges}/${souls.estusMaxCharges}`;
+          this.estusBtn.title =
+            souls.estusCharges > 0
+              ? `痛饮原素蜜瓶（${souls.estusCharges}/${souls.estusMaxCharges}）：全蜂箱瞬间解冻 + 10秒 +50% 采集速度！`
+              : '原素蜜瓶已空，请点击传火篝火添薪补充！';
+        }
+      }
+
+      const inv = souls.invader;
+      this.invaderBtn.classList.toggle('is-hidden', !inv);
+      if (inv) {
+        const invLabel = inv.title.startsWith('暗灵') ? inv.title : `暗灵【${inv.title}】`;
+        this.invaderTextEl.textContent = `⚔ 入侵 ${inv.hp}/${inv.maxHp}`;
+        this.invaderBtn.title = `${invLabel}入侵中！狂点桌面大黄蜂或点此紧急弹反！`;
+      }
+    } else {
+      this.estusBtn.classList.add('is-hidden');
+      this.invaderBtn.classList.add('is-hidden');
+    }
+
     // Settings state
     const { layoutLocked, clickThroughLock } = snapshot.settings;
     this.layoutLockBtn.classList.toggle('is-active', layoutLocked);
     this.layoutLockBtn.textContent = layoutLocked ? '🔒' : '✥';
     this.layoutLockBtn.title = layoutLocked
-      ? '桌面布局已锁定（点击解锁蜂箱/花朵拖拽）'
+      ? '桌面布局已锁定（点击解锁蜂箱/花朵/形象拖拽）'
       : '桌面布局可拖拽（点击锁定防误触）';
 
     this.clickLockBtn.classList.toggle('is-active', clickThroughLock);

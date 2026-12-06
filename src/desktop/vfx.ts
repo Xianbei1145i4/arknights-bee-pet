@@ -1,21 +1,27 @@
 /**
- * Canvas VFX System: Pixel-Art Particles, Floating Numbers & Arknights PRTS Speech Bubbles.
+ * Canvas VFX System (v2.0): Pixel-Art Particles, Floating Numbers & Arknights/Ave Mujica PRTS Speech Bubbles.
  */
 
+import { ICON_SPRITES } from '../shared/assets';
 import type {
+  AvatarId,
+  BeeVisualAura,
   GameEvent,
   GameSnapshot,
 } from '../shared/types';
+import type { SpriteBank } from './sprites';
 import type {
   BubbleSeverity,
   FloatingText,
   Particle,
+  SoulsBanner,
+  SoulsBannerTone,
   SpeechBubble,
   WorldPoint,
 } from './types';
 
-const MAX_PARTICLES = 240;
-const MAX_FLOATING_TEXTS = 36;
+const MAX_PARTICLES = 280;
+const MAX_FLOATING_TEXTS = 40;
 const MAX_BUBBLES = 2;
 
 const HEART_MATRIX = [
@@ -26,6 +32,18 @@ const HEART_MATRIX = [
   [0, 0, 1, 0, 0],
 ];
 
+const NOTE_MATRIX = [
+  [0, 0, 1, 1, 1],
+  [0, 0, 1, 0, 1],
+  [0, 0, 1, 0, 0],
+  [0, 1, 1, 0, 0],
+  [1, 1, 1, 0, 0],
+  [0, 1, 0, 0, 0],
+];
+
+const RAINBOW_COLORS = ['#ff6b98', '#fff099', '#6ef7b8', '#7de2fc', '#c678ff', '#ffae42'];
+const GOTHIC_NOTE_COLORS = ['#ff3657', '#d48cff', '#ffe885', '#e62952'];
+
 const DAILY_CHATTER: string[] = [
   '博士，今日桌面花蜜含糖量 100%，建议多喝温水。',
   '嗡嗡——罗德岛后勤部提醒您，记得伸个懒腰！',
@@ -35,11 +53,20 @@ const DAILY_CHATTER: string[] = [
 
 const CLASS_CHATTER: Record<string, string[]> = {
   worker: ['勤恳采蜜中——蜂蜜仓库稳步充盈！', '基础工蜂报告：桌面的花朵今天格外香甜！'],
-  swift: ['灵巧盟约已就位！周围四格全速冲刺！', '嗡——极速巡航，绝不耽误一滴花蜜！'],
+  swift: ['灵巧盟约已就位！周围四格全速冲刺！', '嗡——极速巡航，顺便给队友充能盟约层！'],
   steadfast: ['坚守蜜蜂护航中，这点风雪奈何不了我！', '重装采蜜完成，满满一罐高糖花蜜！'],
   assist: ['助力花粉已播撒，今天也是丰收的一天！', '馥郁催化启动，周围同伴干劲倍增~'],
   precision: ['精准锁定花蕊——暴击采蜜，零浪费！', '弱点校准完毕，准备零损耗收割！'],
 };
+
+const AVEMUJICA_CHATTER: string[] = [
+  '你为什么要在罗德岛蜂箱敲钢琴？！',
+  '请把你们剩余的采蜜人生，全部交给我吧！',
+  '一辈子的养蜂……只要能和大家一起采蜜！',
+  '……（默默把产蜜干到全箱第一，递出一根黄瓜）',
+  '海铃蜂兼职 30 个蜂箱，信誉保证，绝不违约。',
+  '9万蜂蜜会输吗？会赢的！热度拉满！',
+];
 
 const FROZEN_CHATTER: string[] = [
   '警报！再不管的话蜜蜂就要全冻死了！快戳我解冻！',
@@ -52,16 +79,33 @@ const CHILLED_CHATTER: string[] = [
   '阿嚏——谢拉格的寒风钻进蜂箱啦……',
 ];
 
+const SOULS_GROUND_MESSAGES: string[] = [
+  '前有冰蜂巢，因此需要火焰。',
+  '小心背后，然后赞美太阳！ \\[T]/',
+  '犹豫就会败北（指冰蜂巢蜜蜂全冻僵）。',
+  '不要放弃，小蜜蜂！',
+  '我只是个平平无奇的 30k 蜂蜜传火人。',
+  '弱点：火焰，或者鼠标左键连点。',
+];
+
 export interface EntityPosResolver {
   getBeePos(beeId: string): WorldPoint | null;
   getHivePos(hiveId: string): WorldPoint | null;
   getFlowerPos(flowerId: string): WorldPoint | null;
   getAirdropPos(): WorldPoint | null;
+  getAvatarPos(): WorldPoint | null;
+  getBonfirePos(): WorldPoint | null;
+  getInvaderPos(): WorldPoint | null;
+  getSoulOrbPos(): WorldPoint | null;
   getViewport(): { width: number; height: number };
   onBeeBounce?(beeId: string): void;
   onBeeHitShake?(beeId: string): void;
   onBeeEvolve?(beeId: string): void;
   onHivePat?(hiveId: string): void;
+  onHiveFever?(hiveId: string): void;
+  onAvatarCheer?(): void;
+  onBonfireKindled?(): void;
+  onInvaderParried?(): void;
 }
 
 export function formatAmount(value: number): string {
@@ -83,22 +127,49 @@ function pick<T>(arr: readonly T[]): T {
 }
 
 export class VfxSystem {
+  private readonly sprites?: SpriteBank;
   private particles: Particle[] = [];
   private floatingTexts: FloatingText[] = [];
   private bubbles: SpeechBubble[] = [];
+  private banners: SoulsBanner[] = [];
 
   private nextBubbleId = 1;
   private lastHarvestPopupByHive = new Map<string, number>();
+  private lastStackPopupByHive = new Map<string, number>();
   private lastBubbleByEntity = new Map<string, number>();
   private lastFrostAlertBubbleAt = 0;
-  private ambientChatterCooldown = 14; // first charming bubble after ~14s
+  private ambientChatterCooldown = 14;
+
+  constructor(sprites?: SpriteBank) {
+    this.sprites = sprites;
+  }
 
   public reset(): void {
     this.particles = [];
     this.floatingTexts = [];
     this.bubbles = [];
+    this.banners = [];
     this.lastHarvestPopupByHive.clear();
+    this.lastStackPopupByHive.clear();
     this.lastBubbleByEntity.clear();
+  }
+
+  public spawnSoulsBanner(
+    title: string,
+    subtitle: string,
+    tone: SoulsBannerTone,
+    duration = 3.2,
+  ): void {
+    // Keep only the freshest dramatic Souls banner on screen so transitions stay crisp
+    this.banners = [
+      {
+        title,
+        subtitle,
+        tone,
+        age: 0,
+        maxAge: duration,
+      },
+    ];
   }
 
   public spawnParticle(p: Omit<Particle, 'age'>): void {
@@ -110,7 +181,6 @@ export class VfxSystem {
 
   public spawnFloatingText(ft: Omit<FloatingText, 'age'>): void {
     if (this.floatingTexts.length >= MAX_FLOATING_TEXTS) {
-      // Keep crit/important texts by dropping oldest non-crit if possible
       const idx = this.floatingTexts.findIndex((t) => !t.isCrit);
       if (idx >= 0) {
         this.floatingTexts.splice(idx, 1);
@@ -124,7 +194,7 @@ export class VfxSystem {
   public spawnBubble(opts: {
     text: string;
     severity: BubbleSeverity;
-    anchorKind: 'bee' | 'hive' | 'screen';
+    anchorKind: 'bee' | 'hive' | 'avatar' | 'bonfire' | 'screen';
     anchorId?: string;
     fallbackX: number;
     fallbackY: number;
@@ -135,14 +205,18 @@ export class VfxSystem {
     if (!clean) return;
 
     const now = performance.now();
-    const key = opts.anchorId ? `${opts.anchorKind}:${opts.anchorId}` : 'screen';
+    const key =
+      opts.anchorKind === 'avatar' || opts.anchorKind === 'bonfire'
+        ? opts.anchorKind
+        : opts.anchorId
+          ? `${opts.anchorKind}:${opts.anchorId}`
+          : 'screen';
 
     if (!opts.force) {
       const prevAt = this.lastBubbleByEntity.get(key) ?? 0;
       if (now - prevAt < 3500) return;
     }
 
-    // Replace existing bubble on the same entity to avoid stacking
     const existingIdx = this.bubbles.findIndex(
       (b) => b.anchorKind === opts.anchorKind && b.anchorId === opts.anchorId,
     );
@@ -151,7 +225,6 @@ export class VfxSystem {
     }
 
     while (this.bubbles.length >= MAX_BUBBLES) {
-      // Preserve alert bubbles over routine info bubbles
       const dropIdx = this.bubbles.findIndex((b) => b.severity !== 'alert');
       this.bubbles.splice(dropIdx >= 0 ? dropIdx : 0, 1);
     }
@@ -259,6 +332,111 @@ export class VfxSystem {
     }
   }
 
+  public spawnVisualAuraTrail(x: number, y: number, aura: BeeVisualAura): void {
+    switch (aura) {
+      case 'gold':
+        this.spawnParticle({
+          kind: 'sparkle',
+          x: x + randomRange(-8, 8),
+          y: y + randomRange(-6, 6),
+          vx: randomRange(-10, 10),
+          vy: randomRange(-18, -6),
+          gravity: 2,
+          size: randomRange(2.5, 4),
+          color: Math.random() < 0.6 ? '#fff099' : '#f8c84c',
+          maxAge: 0.6,
+          rotation: 0,
+          vRot: 0,
+        });
+        break;
+
+      case 'molten':
+        this.spawnParticle({
+          kind: Math.random() < 0.35 ? 'steam' : 'pixel',
+          x: x + randomRange(-9, 9),
+          y: y + randomRange(-4, 8),
+          vx: randomRange(-12, 12),
+          vy: randomRange(-32, -14),
+          gravity: -12,
+          size: randomRange(2.8, 4.8),
+          color: Math.random() < 0.5 ? '#ff6a2b' : '#ffbe3d',
+          maxAge: 0.62,
+          rotation: 0,
+          vRot: 0,
+        });
+        break;
+
+      case 'radiant':
+        this.spawnParticle({
+          kind: 'sparkle',
+          x: x + randomRange(-7, 7),
+          y: y + randomRange(-6, 6),
+          vx: randomRange(-14, 14),
+          vy: randomRange(-14, 8),
+          gravity: 0,
+          size: randomRange(3, 4.8),
+          color: Math.random() < 0.55 ? '#fff49e' : '#ff3657',
+          maxAge: 0.52,
+          rotation: 0,
+          vRot: 0,
+        });
+        break;
+
+      case 'gothic':
+        this.spawnParticle({
+          kind: 'note',
+          x: x + randomRange(-10, 10),
+          y: y - randomRange(2, 10),
+          vx: randomRange(-14, 14),
+          vy: randomRange(-28, -14),
+          gravity: -2,
+          size: randomRange(1.5, 2.2),
+          color: pick(GOTHIC_NOTE_COLORS),
+          maxAge: randomRange(0.75, 1.15),
+          rotation: randomRange(0, Math.PI * 2),
+          vRot: 4.5,
+        });
+        break;
+
+      case 'tidal':
+        this.spawnParticle({
+          kind: 'pixel',
+          x: x + randomRange(-9, 9),
+          y: y + randomRange(-5, 7),
+          vx: randomRange(-12, 12),
+          vy: randomRange(-14, 8),
+          gravity: 14,
+          size: randomRange(2.5, 4),
+          color: Math.random() < 0.5 ? '#38e8d4' : '#7de2fc',
+          maxAge: 0.62,
+          rotation: 0,
+          vRot: 0,
+        });
+        break;
+
+      default:
+        break;
+    }
+  }
+
+  public spawnFeverNotes(x: number, y: number, count = 2): void {
+    for (let i = 0; i < count; i++) {
+      this.spawnParticle({
+        kind: 'note',
+        x: x + randomRange(-34, 34),
+        y: y + randomRange(-16, 16),
+        vx: randomRange(-24, 24),
+        vy: randomRange(-62, -30),
+        gravity: -4,
+        size: randomRange(1.8, 2.6),
+        color: pick(GOTHIC_NOTE_COLORS),
+        maxAge: randomRange(0.95, 1.45),
+        rotation: randomRange(0, Math.PI * 2),
+        vRot: randomRange(3.5, 5.5),
+      });
+    }
+  }
+
   public spawnHiveAmbient(x: number, y: number, mode: 'snow' | 'ember' | 'farsight'): void {
     if (mode === 'snow') {
       this.spawnParticle({
@@ -299,6 +477,202 @@ export class VfxSystem {
         size: randomRange(2.5, 4),
         color: Math.random() < 0.55 ? '#f8e081' : '#38e8d4',
         maxAge: randomRange(0.75, 1.25),
+        rotation: 0,
+        vRot: 0,
+      });
+    }
+  }
+
+  public spawnAvatarAmbient(x: number, y: number, avatarId: AvatarId): void {
+    if (avatarId === 'shu') {
+      this.spawnParticle({
+        kind: 'rice',
+        x: x + randomRange(-22, 22),
+        y: y + randomRange(-18, 8),
+        vx: randomRange(-10, 10),
+        vy: randomRange(-24, -12),
+        gravity: -2,
+        size: randomRange(3, 4.5),
+        color: '#ffe36b',
+        secondaryColor: '#45e6c8',
+        maxAge: randomRange(0.95, 1.45),
+        rotation: randomRange(0, Math.PI),
+        vRot: randomRange(-2.5, 2.5),
+      });
+    } else if (avatarId === 'sakiko') {
+      this.spawnParticle({
+        kind: 'note',
+        x: x + randomRange(-22, 22),
+        y: y - randomRange(6, 22),
+        vx: randomRange(-12, 12),
+        vy: randomRange(-28, -14),
+        gravity: -2,
+        size: 1.8,
+        color: pick(GOTHIC_NOTE_COLORS),
+        maxAge: 1.05,
+        rotation: randomRange(0, Math.PI * 2),
+        vRot: 4,
+      });
+    } else {
+      this.spawnParticle({
+        kind: 'sparkle',
+        x: x + randomRange(-20, 20),
+        y: y + randomRange(-20, 8),
+        vx: randomRange(-8, 8),
+        vy: randomRange(-20, -10),
+        gravity: 0,
+        size: 2.8,
+        color: avatarId === 'custom' ? '#f8e081' : '#38d9c0',
+        maxAge: 1.0,
+        rotation: 0,
+        vRot: 0,
+      });
+    }
+  }
+
+  public spawnBonfireEmber(x: number, y: number, fuelRatio: number, boosted: boolean): void {
+    if (fuelRatio <= 0.01) {
+      // Cold grey ash smoke drifting upward
+      this.spawnParticle({
+        kind: 'steam',
+        x: x + randomRange(-12, 12),
+        y: y - randomRange(2, 10),
+        vx: randomRange(-8, 8),
+        vy: randomRange(-24, -12),
+        gravity: -4,
+        size: randomRange(4, 7),
+        color: 'rgba(130, 140, 156, 0.55)',
+        maxAge: randomRange(0.9, 1.4),
+        rotation: 0,
+        vRot: 0,
+      });
+      return;
+    }
+
+    const spread = boosted ? 18 : 13;
+    const speedBoost = boosted ? 1.35 : 0.75 + fuelRatio * 0.5;
+    this.spawnParticle({
+      kind: 'flame',
+      x: x + randomRange(-spread, spread),
+      y: y + randomRange(-10, 6),
+      vx: randomRange(-12, 12),
+      vy: randomRange(-46, -22) * speedBoost,
+      gravity: -10,
+      size: randomRange(3, boosted ? 6 : 4.6),
+      color: Math.random() < 0.35 ? '#fff39c' : Math.random() < 0.7 ? '#ff9d2e' : '#e8481c',
+      maxAge: randomRange(0.55, 1.05),
+      rotation: 0,
+      vRot: 0,
+    });
+  }
+
+  public spawnSoulWisp(x: number, y: number): void {
+    this.spawnParticle({
+      kind: Math.random() < 0.5 ? 'sparkle' : 'pixel',
+      x: x + randomRange(-14, 14),
+      y: y + randomRange(-6, 10),
+      vx: randomRange(-10, 10),
+      vy: randomRange(-36, -16),
+      gravity: -4,
+      size: randomRange(2.5, 4.2),
+      color: Math.random() < 0.55 ? '#52f0b8' : '#fff5b3',
+      maxAge: randomRange(0.75, 1.25),
+      rotation: 0,
+      vRot: 0,
+    });
+  }
+
+  public spawnInvaderWisp(x: number, y: number): void {
+    this.spawnParticle({
+      kind: 'pixel',
+      x: x + randomRange(-24, 24),
+      y: y + randomRange(-16, 16),
+      vx: randomRange(-18, 18),
+      vy: randomRange(-24, 12),
+      gravity: 6,
+      size: randomRange(3, 5),
+      color: Math.random() < 0.6 ? '#ff264a' : '#8a1126',
+      maxAge: 0.55,
+      rotation: 0,
+      vRot: 0,
+    });
+  }
+
+  public spawnSekiroParry(x: number, y: number): void {
+    this.spawnParticle({
+      kind: 'parry-clash',
+      x,
+      y,
+      vx: 0,
+      vy: 0,
+      gravity: 0,
+      size: 38,
+      color: '#fff6b8',
+      secondaryColor: '#ff7b24',
+      maxAge: 0.36,
+      rotation: randomRange(-0.35, 0.35),
+      vRot: 0,
+    });
+    this.spawnParticle({
+      kind: 'ring',
+      x,
+      y,
+      vx: 0,
+      vy: 0,
+      gravity: 0,
+      size: 62,
+      color: '#ffd659',
+      maxAge: 0.42,
+      rotation: 0,
+      vRot: 0,
+    });
+    for (let i = 0; i < 12; i++) {
+      const a = randomRange(0, Math.PI * 2);
+      const spd = randomRange(75, 185);
+      this.spawnParticle({
+        kind: i % 3 === 0 ? 'sparkle' : 'pixel',
+        x,
+        y,
+        vx: Math.cos(a) * spd,
+        vy: Math.sin(a) * spd - 24,
+        gravity: 280,
+        size: randomRange(2.5, 4.8),
+        color: i % 3 === 0 ? '#ffffff' : i % 2 === 0 ? '#ffe066' : '#ff5a2b',
+        maxAge: randomRange(0.35, 0.68),
+        rotation: 0,
+        vRot: 0,
+      });
+    }
+  }
+
+  public spawnEstusBurst(x: number, y: number): void {
+    this.spawnParticle({
+      kind: 'ripple',
+      x,
+      y,
+      vx: 0,
+      vy: 0,
+      gravity: 0,
+      size: 118,
+      color: '#52f0b8',
+      secondaryColor: '#ffe36b',
+      maxAge: 0.85,
+      rotation: 0,
+      vRot: 0,
+    });
+    for (let i = 0; i < 18; i++) {
+      const a = (Math.PI * 2 * i) / 18;
+      const spd = randomRange(42, 125);
+      this.spawnParticle({
+        kind: i % 2 === 0 ? 'sparkle' : 'pixel',
+        x,
+        y,
+        vx: Math.cos(a) * spd,
+        vy: Math.sin(a) * spd - 30,
+        gravity: 65,
+        size: randomRange(3, 5.5),
+        color: i % 2 === 0 ? '#6ef7b8' : '#fff099',
+        maxAge: randomRange(0.7, 1.15),
         rotation: 0,
         vRot: 0,
       });
@@ -399,6 +773,311 @@ export class VfxSystem {
     }
   }
 
+  public spawnRadiantLaser(fromX: number, fromY: number, toX: number, toY: number): void {
+    this.spawnParticle({
+      kind: 'laser',
+      x: fromX,
+      y: fromY,
+      endX: toX,
+      endY: toY,
+      vx: 0,
+      vy: 0,
+      gravity: 0,
+      size: 4,
+      color: '#fff49e',
+      secondaryColor: '#ff3657',
+      maxAge: 0.36,
+      rotation: 0,
+      vRot: 0,
+    });
+    this.spawnCritBurst(toX, toY);
+  }
+
+  public spawnRainbowBurst(x: number, y: number, count = 16): void {
+    this.spawnParticle({
+      kind: 'ring',
+      x,
+      y,
+      vx: 0,
+      vy: 0,
+      gravity: 0,
+      size: 56,
+      color: '#c678ff',
+      maxAge: 0.68,
+      rotation: 0,
+      vRot: 0,
+    });
+    for (let i = 0; i < count; i++) {
+      const a = (Math.PI * 2 * i) / count + randomRange(-0.2, 0.2);
+      const spd = randomRange(45, 130);
+      this.spawnParticle({
+        kind: i % 2 === 0 ? 'sparkle' : 'pixel',
+        x,
+        y,
+        vx: Math.cos(a) * spd,
+        vy: Math.sin(a) * spd - 36,
+        gravity: 140,
+        size: randomRange(3, 5.5),
+        color: RAINBOW_COLORS[i % RAINBOW_COLORS.length],
+        maxAge: randomRange(0.7, 1.15),
+        rotation: 0,
+        vRot: 0,
+      });
+    }
+  }
+
+  public spawnAmmoVolley(x: number, y: number): void {
+    this.spawnParticle({
+      kind: 'ring',
+      x,
+      y,
+      vx: 0,
+      vy: 0,
+      gravity: 0,
+      size: 52,
+      color: '#ffe66b',
+      maxAge: 0.55,
+      rotation: 0,
+      vRot: 0,
+    });
+    for (let i = 0; i < 14; i++) {
+      const a = randomRange(-Math.PI * 0.9, -Math.PI * 0.1);
+      const spd = randomRange(65, 150);
+      this.spawnParticle({
+        kind: i % 2 === 0 ? 'sparkle' : 'pixel',
+        x: x + randomRange(-8, 8),
+        y: y - 8,
+        vx: Math.cos(a) * spd,
+        vy: Math.sin(a) * spd,
+        gravity: 190,
+        size: randomRange(3, 5),
+        color: i % 3 === 0 ? '#ffffff' : i % 2 === 0 ? '#ffe66b' : '#7de2fc',
+        maxAge: randomRange(0.6, 1.05),
+        rotation: 0,
+        vRot: 0,
+      });
+    }
+  }
+
+  public spawnFeverExplosion(x: number, y: number): void {
+    this.spawnParticle({
+      kind: 'ring',
+      x,
+      y,
+      vx: 0,
+      vy: 0,
+      gravity: 0,
+      size: 112,
+      color: '#e62952',
+      maxAge: 0.85,
+      rotation: 0,
+      vRot: 0,
+    });
+    this.spawnParticle({
+      kind: 'ring',
+      x,
+      y,
+      vx: 0,
+      vy: 0,
+      gravity: 0,
+      size: 82,
+      color: '#c678ff',
+      maxAge: 0.65,
+      rotation: 0,
+      vRot: 0,
+    });
+    for (let i = 0; i < 16; i++) {
+      const a = (Math.PI * 2 * i) / 16 + randomRange(-0.18, 0.18);
+      const spd = randomRange(48, 138);
+      this.spawnParticle({
+        kind: i % 3 === 0 ? 'sparkle' : 'note',
+        x,
+        y,
+        vx: Math.cos(a) * spd,
+        vy: Math.sin(a) * spd - 35,
+        gravity: 55,
+        size: i % 3 === 0 ? randomRange(3.5, 5.5) : randomRange(1.8, 2.6),
+        color: pick(GOTHIC_NOTE_COLORS),
+        maxAge: randomRange(0.95, 1.45),
+        rotation: randomRange(0, Math.PI * 2),
+        vRot: randomRange(3.5, 5.5),
+      });
+    }
+  }
+
+  public spawnAegirWave(x: number, y: number): void {
+    this.spawnParticle({
+      kind: 'ripple',
+      x,
+      y,
+      vx: 0,
+      vy: 0,
+      gravity: 0,
+      size: 108,
+      color: '#38e8d4',
+      secondaryColor: '#5cd4f7',
+      maxAge: 0.95,
+      rotation: 0,
+      vRot: 0,
+    });
+    for (let i = 0; i < 12; i++) {
+      const a = (Math.PI * 2 * i) / 12;
+      const spd = randomRange(40, 95);
+      this.spawnParticle({
+        kind: 'sparkle',
+        x: x + Math.cos(a) * 16,
+        y: y + Math.sin(a) * 16,
+        vx: Math.cos(a) * spd,
+        vy: Math.sin(a) * spd - 12,
+        gravity: 25,
+        size: randomRange(2.8, 4.5),
+        color: i % 2 === 0 ? '#7ef9e8' : '#5cd4f7',
+        maxAge: randomRange(0.65, 1.0),
+        rotation: 0,
+        vRot: 0,
+      });
+    }
+  }
+
+  public spawnAvatarCheer(x: number, y: number, avatarId: AvatarId): void {
+    if (avatarId === 'shu') {
+      this.spawnParticle({
+        kind: 'ring',
+        x,
+        y,
+        vx: 0,
+        vy: 0,
+        gravity: 0,
+        size: 68,
+        color: '#45e6c8',
+        maxAge: 0.72,
+        rotation: 0,
+        vRot: 0,
+      });
+      for (let i = 0; i < 14; i++) {
+        const a = (Math.PI * 2 * i) / 14 + randomRange(-0.2, 0.2);
+        const spd = randomRange(38, 105);
+        this.spawnParticle({
+          kind: i % 2 === 0 ? 'rice' : 'sparkle',
+          x: x + randomRange(-10, 10),
+          y: y - randomRange(4, 14),
+          vx: Math.cos(a) * spd,
+          vy: Math.sin(a) * spd - 35,
+          gravity: 110,
+          size: randomRange(3.2, 5.2),
+          color: i % 2 === 0 ? '#ffe36b' : '#45e6c8',
+          secondaryColor: '#e09a24',
+          maxAge: randomRange(0.8, 1.25),
+          rotation: randomRange(0, Math.PI),
+          vRot: randomRange(-5, 5),
+        });
+      }
+      return;
+    }
+
+    if (avatarId === 'sakiko') {
+      this.spawnParticle({
+        kind: 'ring',
+        x,
+        y,
+        vx: 0,
+        vy: 0,
+        gravity: 0,
+        size: 70,
+        color: '#e62952',
+        maxAge: 0.72,
+        rotation: 0,
+        vRot: 0,
+      });
+      for (let i = 0; i < 12; i++) {
+        const a = (Math.PI * 2 * i) / 12;
+        const spd = randomRange(36, 100);
+        this.spawnParticle({
+          kind: i % 3 === 0 ? 'sparkle' : 'note',
+          x: x + randomRange(-8, 8),
+          y: y - 10,
+          vx: Math.cos(a) * spd,
+          vy: Math.sin(a) * spd - 32,
+          gravity: 50,
+          size: i % 3 === 0 ? 4 : randomRange(1.8, 2.5),
+          color: pick(GOTHIC_NOTE_COLORS),
+          maxAge: randomRange(0.85, 1.3),
+          rotation: randomRange(0, Math.PI * 2),
+          vRot: 4.5,
+        });
+      }
+      return;
+    }
+
+    if (avatarId === 'amiya') {
+      this.spawnParticle({
+        kind: 'ring',
+        x,
+        y,
+        vx: 0,
+        vy: 0,
+        gravity: 0,
+        size: 64,
+        color: '#2fa89c',
+        maxAge: 0.68,
+        rotation: 0,
+        vRot: 0,
+      });
+      this.spawnHearts(x, y - 12, 4);
+      for (let i = 0; i < 8; i++) {
+        const a = (Math.PI * 2 * i) / 8;
+        const spd = randomRange(38, 92);
+        this.spawnParticle({
+          kind: 'sparkle',
+          x,
+          y: y - 8,
+          vx: Math.cos(a) * spd,
+          vy: Math.sin(a) * spd - 24,
+          gravity: 65,
+          size: randomRange(3, 4.6),
+          color: i % 2 === 0 ? '#38d9c0' : '#f8e081',
+          maxAge: 0.85,
+          rotation: 0,
+          vRot: 0,
+        });
+      }
+      return;
+    }
+
+    // doctor & custom
+    const accent = avatarId === 'custom' ? '#f8e081' : '#38d9c0';
+    this.spawnParticle({
+      kind: 'ring',
+      x,
+      y,
+      vx: 0,
+      vy: 0,
+      gravity: 0,
+      size: 64,
+      color: accent,
+      maxAge: 0.68,
+      rotation: 0,
+      vRot: 0,
+    });
+    for (let i = 0; i < 12; i++) {
+      const a = (Math.PI * 2 * i) / 12;
+      const spd = randomRange(42, 105);
+      this.spawnParticle({
+        kind: i % 2 === 0 ? 'sparkle' : 'pixel',
+        x,
+        y: y - 8,
+        vx: Math.cos(a) * spd,
+        vy: Math.sin(a) * spd - 28,
+        gravity: 90,
+        size: randomRange(3, 5),
+        color: i % 2 === 0 ? accent : '#fff099',
+        maxAge: randomRange(0.65, 1.05),
+        rotation: 0,
+        vRot: 0,
+      });
+    }
+  }
+
   public spawnCelebrationBurst(x: number, y: number, count = 20): void {
     this.spawnParticle({
       kind: 'ring',
@@ -467,7 +1146,7 @@ export class VfxSystem {
   }
 
   // =========================================================================
-  // Engine Event Handling
+  // Engine Event Handling (v1 + v2.0 Stronghold / Equip / FEVER / Avatar)
   // =========================================================================
 
   public handleGameEvents(
@@ -485,13 +1164,22 @@ export class VfxSystem {
         case 'HARVEST': {
           const hivePos = resolver.getHivePos(ev.hiveId) ?? resolver.getBeePos(ev.beeId);
           if (!hivePos) break;
+          const beePos = resolver.getBeePos(ev.beeId);
+          const flowerPos = ev.flowerId ? resolver.getFlowerPos(ev.flowerId) : null;
 
-          // Throttle routine non-crit non-ice harvest text when swarm is huge
           const throttleMs = deployedCount > 24 ? 520 : deployedCount > 10 ? 240 : 0;
           const lastAt = this.lastHarvestPopupByHive.get(ev.hiveId) ?? 0;
-          const mustShow = ev.isCrit || ev.iceHoney >= 0.5 || now - lastAt >= throttleMs;
+          const isSpecial = Boolean(ev.rainbow || ev.radiantLaser || ev.ammoVolley);
+          const mustShow = ev.isCrit || isSpecial || ev.iceHoney >= 0.5 || now - lastAt >= throttleMs;
 
-          if (ev.isCrit) {
+          if (ev.radiantLaser) {
+            const origin = flowerPos ?? beePos ?? { x: hivePos.x - 42, y: hivePos.y - 36 };
+            this.spawnRadiantLaser(origin.x, origin.y, hivePos.x, hivePos.y - 12);
+          } else if (ev.rainbow) {
+            this.spawnRainbowBurst(hivePos.x, hivePos.y - 14, 14);
+          } else if (ev.ammoVolley) {
+            this.spawnAmmoVolley(hivePos.x, hivePos.y - 12);
+          } else if (ev.isCrit) {
             this.spawnCritBurst(hivePos.x, hivePos.y - 16);
           } else if (mustShow) {
             this.spawnParticle({
@@ -512,31 +1200,58 @@ export class VfxSystem {
           if (mustShow) {
             this.lastHarvestPopupByHive.set(ev.hiveId, now);
             const jitterX = randomRange(-22, 22);
-            const mainText = ev.isCrit
-              ? `CRIT! +${formatAmount(ev.honey)} 蜂蜜`
-              : `+${formatAmount(ev.honey)} 蜂蜜`;
+            let mainText: string;
+            let color: string;
+            let strokeColor: string;
+            let scale = 0.96;
+
+            if (ev.rainbow) {
+              mainText = `✦ 虹彩 +${formatAmount(ev.honey)} 蜂蜜`;
+              color = '#ffd6ff';
+              strokeColor = '#4a1259';
+              scale = 1.2;
+            } else if (ev.radiantLaser) {
+              mainText = `⚡ 耀光 +${formatAmount(ev.honey)} 蜂蜜`;
+              color = '#fff49e';
+              strokeColor = '#991834';
+              scale = 1.22;
+            } else if (ev.ammoVolley) {
+              mainText = `✦ 铳翼礼花 +${formatAmount(ev.pollen)} 花粉`;
+              color = '#ffe875';
+              strokeColor = '#3a2210';
+              scale = 1.14;
+            } else if (ev.isCrit) {
+              mainText = `CRIT! +${formatAmount(ev.honey)} 蜂蜜`;
+              color = '#fff29c';
+              strokeColor = '#9e1933';
+              scale = 1.18;
+            } else {
+              mainText = `+${formatAmount(ev.honey)} 蜂蜜`;
+              color = '#f8e081';
+              strokeColor = '#2a1610';
+            }
 
             this.spawnFloatingText({
               x: hivePos.x + jitterX,
               y: hivePos.y - 28,
-              vy: ev.isCrit ? -44 : -32,
+              vy: ev.isCrit || isSpecial ? -44 : -32,
               text: mainText,
-              color: ev.isCrit ? '#fff29c' : '#f8e081',
-              strokeColor: ev.isCrit ? '#9e1933' : '#2a1610',
-              scale: ev.isCrit ? 1.18 : 0.96,
-              maxAge: ev.isCrit ? 1.55 : 1.15,
-              isCrit: ev.isCrit,
+              color,
+              strokeColor,
+              scale,
+              maxAge: ev.isCrit || isSpecial ? 1.55 : 1.15,
+              isCrit: ev.isCrit || isSpecial,
             });
 
             if (ev.iceHoney >= 0.1) {
               this.spawnFloatingText({
                 x: hivePos.x + jitterX + randomRange(-10, 14),
-                y: hivePos.y - 44,
+                y: hivePos.y - 46,
                 vy: -36,
                 text: `+${formatAmount(ev.iceHoney)} 冰蜂蜜`,
                 color: '#8be8ff',
                 strokeColor: '#133252',
-                scale: ev.isCrit ? 1.05 : 0.92,
+                scale: ev.isCrit || ev.rainbow ? 1.05 : 0.92,
                 maxAge: 1.3,
                 isCrit: false,
               });
@@ -561,14 +1276,16 @@ export class VfxSystem {
             isCrit: false,
           });
           if (showSpeechBubbles && ev.line) {
+            const bee = snapshot.bees.find((b) => b.id === ev.beeId);
+            const isGothic = bee?.faction === 'avemujica' || bee?.aveMujicaMember != null;
             this.spawnBubble({
               text: ev.line,
-              severity: 'celebrate',
+              severity: isGothic ? 'gothic' : 'celebrate',
               anchorKind: 'bee',
               anchorId: ev.beeId,
               fallbackX: pos.x,
               fallbackY: pos.y,
-              duration: 3.6,
+              duration: 3.8,
               force: true,
             });
           }
@@ -827,16 +1544,591 @@ export class VfxSystem {
           }
           break;
         }
+
+        // =====================================================================
+        // v2.0 Stronghold Protocol, Equipment, Ave Mujica FEVER & Keeper Avatar
+        // =====================================================================
+
+        case 'fever_start': {
+          resolver.onHiveFever?.(ev.hiveId);
+          const pos = resolver.getHivePos(ev.hiveId) ?? {
+            x: viewport.width * 0.5,
+            y: viewport.height * 0.5,
+          };
+          this.spawnFeverExplosion(pos.x, pos.y);
+          this.spawnFloatingText({
+            x: pos.x,
+            y: pos.y - 44,
+            vy: -42,
+            text: `♪ FEVER TIME! (${Math.round(ev.durationSec)}s)`,
+            color: '#ffd4f0',
+            strokeColor: '#7a0f2c',
+            scale: 1.28,
+            maxAge: 2.2,
+            isCrit: true,
+          });
+          if (showSpeechBubbles) {
+            this.spawnBubble({
+              text: ev.line || '【毋畏遗忘 · FEVER TIME！】舞台灯光点亮，全箱冰块震碎！',
+              severity: 'gothic',
+              anchorKind: 'hive',
+              anchorId: ev.hiveId,
+              fallbackX: pos.x,
+              fallbackY: pos.y - 46,
+              duration: 5.2,
+              force: true,
+            });
+          }
+          break;
+        }
+
+        case 'equip_drop': {
+          const pos =
+            (ev.beeId ? resolver.getBeePos(ev.beeId) : null) ??
+            (ev.hiveId ? resolver.getHivePos(ev.hiveId) : null) ?? {
+              x: viewport.width - 160,
+              y: viewport.height - 110,
+            };
+          const equipName =
+            snapshot.catalog?.equips?.[ev.instance.itemId]?.name ?? ev.instance.itemId;
+
+          this.spawnParticle({
+            kind: 'crate',
+            x: pos.x,
+            y: pos.y - 14,
+            vx: randomRange(-12, 12),
+            vy: -46,
+            gravity: 34,
+            size: 24,
+            color: '#f8e081',
+            maxAge: 1.45,
+            rotation: 0,
+            vRot: 0,
+          });
+          this.spawnCelebrationBurst(pos.x, pos.y - 10, 12);
+          this.spawnFloatingText({
+            x: pos.x,
+            y: pos.y - 40,
+            vy: -38,
+            text: `📦 装备掉落: ${equipName}`,
+            color: '#fff29c',
+            strokeColor: '#3b2010',
+            scale: 1.12,
+            maxAge: 1.85,
+            isCrit: true,
+          });
+          if (showSpeechBubbles && ev.line) {
+            this.spawnBubble({
+              text: ev.line,
+              severity: 'celebrate',
+              anchorKind: ev.hiveId ? 'hive' : 'screen',
+              anchorId: ev.hiveId,
+              fallbackX: pos.x,
+              fallbackY: pos.y - 44,
+              duration: 4.0,
+            });
+          }
+          break;
+        }
+
+        case 'equip_merge': {
+          const pos = resolver.getAvatarPos() ?? {
+            x: viewport.width - 180,
+            y: viewport.height - 110,
+          };
+          const equipName =
+            snapshot.catalog?.equips?.[ev.result.itemId]?.name ?? ev.result.itemId;
+          const isCombo = ev.result.tier === 'combo';
+          if (isCombo) {
+            this.spawnRainbowBurst(pos.x, pos.y - 16, 20);
+          } else {
+            this.spawnCelebrationBurst(pos.x, pos.y - 16, 14);
+          }
+          this.spawnFloatingText({
+            x: pos.x,
+            y: pos.y - 42,
+            vy: -38,
+            text: isCombo ? `✦ 神话锻造: ${equipName}!` : `⚒ 装备进阶: ${equipName}`,
+            color: isCombo ? '#ffd8ff' : '#fff099',
+            strokeColor: isCombo ? '#4e125c' : '#3a2210',
+            scale: isCombo ? 1.2 : 1.08,
+            maxAge: 1.85,
+            isCrit: isCombo,
+          });
+          if (showSpeechBubbles && ev.line) {
+            this.spawnBubble({
+              text: ev.line,
+              severity: isCombo ? 'gothic' : 'celebrate',
+              anchorKind: 'screen',
+              fallbackX: viewport.width - 180,
+              fallbackY: viewport.height - 96,
+              duration: 4.4,
+              force: isCombo,
+            });
+          }
+          break;
+        }
+
+        case 'miracle_proc': {
+          const pos =
+            resolver.getBeePos(ev.beeId) ??
+            resolver.getHivePos(ev.hiveId) ?? {
+              x: viewport.width * 0.5,
+              y: viewport.height * 0.45,
+            };
+          this.spawnRainbowBurst(pos.x, pos.y - 12, 20);
+          const detail =
+            ev.kind === 'skill_point'
+              ? `+${ev.amount} 研发点!`
+              : ev.kind === 'equip_drop'
+                ? '天降装备!'
+                : `虹彩 +${formatAmount(ev.amount)} 蜂蜜!`;
+          this.spawnFloatingText({
+            x: pos.x,
+            y: pos.y - 36,
+            vy: -42,
+            text: `✨ 奇迹降临 · ${detail}`,
+            color: '#ffe0ff',
+            strokeColor: '#4c1460',
+            scale: 1.22,
+            maxAge: 1.9,
+            isCrit: true,
+          });
+          if (showSpeechBubbles && ev.line) {
+            this.spawnBubble({
+              text: ev.line,
+              severity: 'celebrate',
+              anchorKind: 'bee',
+              anchorId: ev.beeId,
+              fallbackX: pos.x,
+              fallbackY: pos.y,
+              duration: 4.5,
+              force: true,
+            });
+          }
+          break;
+        }
+
+        case 'aegir_wave': {
+          const hivePos = resolver.getHivePos(ev.hiveId);
+          if (hivePos) {
+            this.spawnAegirWave(hivePos.x, hivePos.y);
+            this.spawnFloatingText({
+              x: hivePos.x,
+              y: hivePos.y - 40,
+              vy: -38,
+              text: `🌊 深海潮汐 +${formatAmount(ev.totalHoney)} 蜂蜜`,
+              color: '#8cf9ef',
+              strokeColor: '#0e3447',
+              scale: 1.15,
+              maxAge: 1.65,
+              isCrit: true,
+            });
+          }
+          for (const bid of ev.beeIds.slice(0, 6)) {
+            const bp = resolver.getBeePos(bid);
+            if (bp) {
+              this.spawnParticle({
+                kind: 'ripple',
+                x: bp.x,
+                y: bp.y,
+                vx: 0,
+                vy: 0,
+                gravity: 0,
+                size: 38,
+                color: '#38e8d4',
+                secondaryColor: '#7de2fc',
+                maxAge: 0.65,
+                rotation: 0,
+                vRot: 0,
+              });
+            }
+          }
+          break;
+        }
+
+        case 'covenant_stack': {
+          const pos =
+            (ev.beeId ? resolver.getBeePos(ev.beeId) : null) ?? resolver.getHivePos(ev.hiveId);
+          if (!pos) break;
+          const prev = this.lastStackPopupByHive.get(ev.hiveId) ?? 0;
+          if (now - prev >= 1400) {
+            this.lastStackPopupByHive.set(ev.hiveId, now);
+            const factionName = snapshot.catalog?.factions?.[ev.faction]?.name ?? ev.faction;
+            const accent = snapshot.catalog?.factions?.[ev.faction]?.accentColor ?? '#38d9c0';
+            this.spawnParticle({
+              kind: 'sparkle',
+              x: pos.x,
+              y: pos.y - 14,
+              vx: 0,
+              vy: -28,
+              gravity: 0,
+              size: 4,
+              color: accent,
+              maxAge: 0.65,
+              rotation: 0,
+              vRot: 0,
+            });
+            this.spawnFloatingText({
+              x: pos.x + randomRange(-16, 16),
+              y: pos.y - 34,
+              vy: -28,
+              text: `${factionName} +${ev.delta}层 (${ev.totalStacks})`,
+              color: accent,
+              strokeColor: '#121822',
+              scale: 0.9,
+              maxAge: 1.15,
+              isCrit: false,
+            });
+          }
+          break;
+        }
+
+        case 'AVATAR_CHEER': {
+          resolver.onAvatarCheer?.();
+          const pos = resolver.getAvatarPos() ?? {
+            x: ev.pos.x * viewport.width,
+            y: ev.pos.y * viewport.height,
+          };
+          this.spawnAvatarCheer(pos.x, pos.y, ev.avatarId);
+          if (ev.honeyBonus > 0) {
+            this.spawnFloatingText({
+              x: pos.x,
+              y: pos.y - 42,
+              vy: -40,
+              text:
+                ev.avatarId === 'shu'
+                  ? `+${formatAmount(ev.honeyBonus)} 蜂蜜 · 岁稔祝福`
+                  : `+${formatAmount(ev.honeyBonus)} 蜂蜜`,
+              color: ev.avatarId === 'sakiko' ? '#ffd4f0' : '#fff099',
+              strokeColor: ev.avatarId === 'sakiko' ? '#6e1028' : '#2a1c10',
+              scale: 1.12,
+              maxAge: 1.55,
+              isCrit: true,
+            });
+          }
+          if (ev.text) {
+            const severity: BubbleSeverity =
+              ev.avatarId === 'sakiko'
+                ? 'gothic'
+                : ev.avatarId === 'shu' || ev.avatarId === 'custom'
+                  ? 'celebrate'
+                  : 'info';
+            this.spawnBubble({
+              text: ev.text,
+              severity,
+              anchorKind: 'avatar',
+              fallbackX: pos.x,
+              fallbackY: pos.y - 44,
+              duration: 4.5,
+              force: true,
+            });
+          }
+          break;
+        }
+
+        // =====================================================================
+        // v2.5 Soulsborne Crisis Protocol Events
+        // =====================================================================
+
+        case 'BONFIRE_LIT': {
+          resolver.onBonfireKindled?.();
+          const pos = resolver.getBonfirePos() ?? {
+            x: viewport.width * 0.56,
+            y: viewport.height * 0.85,
+          };
+          this.spawnThermalWave(pos.x, pos.y, 96, '#ff9d2e');
+          for (let i = 0; i < 16; i++) {
+            this.spawnBonfireEmber(pos.x, pos.y, 1, true);
+          }
+          this.spawnSoulsBanner('BONFIRE LIT', '篝火已点燃', 'gold', 3.0);
+          this.spawnFloatingText({
+            x: pos.x,
+            y: pos.y - 42,
+            vy: -38,
+            text:
+              ev.estusRefilled > 0
+                ? `🔥 薪火 ${Math.round(ev.fuel)}% · 原素瓶补满`
+                : `🔥 篝火已点燃 (${Math.round(ev.fuel)}%)`,
+            color: '#fff29c',
+            strokeColor: '#5c1f0c',
+            scale: 1.12,
+            maxAge: 1.65,
+            isCrit: true,
+          });
+          if (showSpeechBubbles && ev.line) {
+            this.spawnBubble({
+              text: ev.line,
+              severity: 'celebrate',
+              anchorKind: 'bonfire',
+              fallbackX: pos.x,
+              fallbackY: pos.y - 44,
+              duration: 4.2,
+              force: true,
+            });
+          }
+          break;
+        }
+
+        case 'ESTUS_DRINK': {
+          const origin =
+            resolver.getAvatarPos() ??
+            resolver.getBonfirePos() ?? {
+              x: viewport.width * 0.5,
+              y: viewport.height * 0.6,
+            };
+          this.spawnEstusBurst(origin.x, origin.y);
+          for (const h of snapshot.hives.slice(0, 9)) {
+            const hp = resolver.getHivePos(h.id);
+            if (hp) {
+              this.spawnParticle({
+                kind: 'ripple',
+                x: hp.x,
+                y: hp.y,
+                vx: 0,
+                vy: 0,
+                gravity: 0,
+                size: 72,
+                color: '#6ef7b8',
+                secondaryColor: '#ffe36b',
+                maxAge: 0.72,
+                rotation: 0,
+                vRot: 0,
+              });
+            }
+          }
+          this.spawnFloatingText({
+            x: origin.x,
+            y: origin.y - 42,
+            vy: -40,
+            text: `🧪 原素澎湃! 全箱解冻 +50% 速 (${Math.round(ev.hasteDurationSec)}s)`,
+            color: '#9affd4',
+            strokeColor: '#0e3b2c',
+            scale: 1.18,
+            maxAge: 1.85,
+            isCrit: true,
+          });
+          if (showSpeechBubbles && ev.line) {
+            this.spawnBubble({
+              text: ev.line,
+              severity: 'celebrate',
+              anchorKind: 'screen',
+              fallbackX: viewport.width - 180,
+              fallbackY: viewport.height - 96,
+              duration: 4.2,
+              force: true,
+            });
+          }
+          break;
+        }
+
+        case 'INVADER_SPAWN': {
+          const pos = resolver.getInvaderPos() ?? {
+            x: ev.invader.pos.x * viewport.width,
+            y: ev.invader.pos.y * viewport.height,
+          };
+          this.spawnParticle({
+            kind: 'ring',
+            x: pos.x,
+            y: pos.y,
+            vx: 0,
+            vy: 0,
+            gravity: 0,
+            size: 112,
+            color: '#e61c3c',
+            maxAge: 0.85,
+            rotation: 0,
+            vRot: 0,
+          });
+          const invLabel = ev.invader.title.startsWith('暗灵')
+            ? ev.invader.title
+            : `暗灵【${ev.invader.title}】`;
+          this.spawnSoulsBanner(
+            'DARK SPIRIT INVADED',
+            `${invLabel} 已入侵`,
+            'crimson',
+            3.4,
+          );
+          if (showSpeechBubbles || showFrostAlerts) {
+            this.spawnBubble({
+              text: ev.line || `${invLabel}已入侵！速点桌面弹反！`,
+              severity: 'alert',
+              anchorKind: 'screen',
+              fallbackX: pos.x,
+              fallbackY: pos.y - 54,
+              duration: 5.0,
+              force: true,
+            });
+          }
+          break;
+        }
+
+        case 'INVADER_PARRY': {
+          resolver.onInvaderParried?.();
+          const pos = resolver.getInvaderPos() ?? {
+            x: ev.pos.x * viewport.width,
+            y: ev.pos.y * viewport.height,
+          };
+          this.spawnSekiroParry(pos.x, pos.y);
+          this.spawnFloatingText({
+            x: pos.x + randomRange(-18, 18),
+            y: pos.y - 36,
+            vy: -48,
+            text: `铛! PARRY! (${ev.hp}/${ev.maxHp})`,
+            color: '#fff49e',
+            strokeColor: '#8c1a14',
+            scale: 1.28,
+            maxAge: 1.1,
+            isCrit: true,
+          });
+          break;
+        }
+
+        case 'ENEMY_FELLED': {
+          const pos = resolver.getInvaderPos() ?? {
+            x: ev.pos.x * viewport.width,
+            y: ev.pos.y * viewport.height,
+          };
+          this.spawnSekiroParry(pos.x, pos.y);
+          this.spawnCelebrationBurst(pos.x, pos.y, 30);
+          this.spawnSoulsBanner('ENEMY FELLED', '强敌已讨伐', 'gold', 3.5);
+          this.spawnFloatingText({
+            x: pos.x,
+            y: pos.y - 32,
+            vy: -44,
+            text: `+${formatAmount(ev.honeyReward)} 蜂蜜 · 战利品!`,
+            color: '#fff29c',
+            strokeColor: '#4a1b0e',
+            scale: 1.24,
+            maxAge: 2.0,
+            isCrit: true,
+          });
+          if (showSpeechBubbles && ev.line) {
+            this.spawnBubble({
+              text: ev.line,
+              severity: 'celebrate',
+              anchorKind: 'screen',
+              fallbackX: viewport.width - 180,
+              fallbackY: viewport.height - 96,
+              duration: 4.8,
+              force: true,
+            });
+          }
+          break;
+        }
+
+        case 'HONEY_LOST': {
+          const pos = resolver.getSoulOrbPos() ?? {
+            x: ev.orb.pos.x * viewport.width,
+            y: ev.orb.pos.y * viewport.height,
+          };
+          this.spawnParticle({
+            kind: 'ring',
+            x: pos.x,
+            y: pos.y,
+            vx: 0,
+            vy: 0,
+            gravity: 0,
+            size: 88,
+            color: '#c41834',
+            maxAge: 0.85,
+            rotation: 0,
+            vRot: 0,
+          });
+          this.spawnSoulsBanner('HONEY LOST', '蜜已失落 · 90秒内速点击捡魂', 'dark-crimson', 3.6);
+          this.spawnFloatingText({
+            x: pos.x,
+            y: pos.y - 36,
+            vy: -30,
+            text: `-${formatAmount(ev.honeyLost)} 蜂蜜 (点击捡魂!)`,
+            color: '#ff96a6',
+            strokeColor: '#3d0814',
+            scale: 1.18,
+            maxAge: 2.1,
+            isCrit: true,
+          });
+          if (showSpeechBubbles || showFrostAlerts) {
+            this.spawnBubble({
+              text: ev.line || 'HONEY LOST！失落蜜魂已掉落桌面，90 秒内速去跑尸拾回！',
+              severity: 'alert',
+              anchorKind: 'screen',
+              fallbackX: pos.x,
+              fallbackY: pos.y - 46,
+              duration: 5.4,
+              force: true,
+            });
+          }
+          break;
+        }
+
+        case 'SOULS_RETRIEVED': {
+          const pos = resolver.getSoulOrbPos() ?? {
+            x: ev.pos.x * viewport.width,
+            y: ev.pos.y * viewport.height,
+          };
+          this.spawnEstusBurst(pos.x, pos.y);
+          this.spawnSoulsBanner('SOULS RETRIEVED', '魂已拾回', 'emerald', 3.2);
+          const total = ev.honeyRecovered + ev.bonusHoney;
+          this.spawnFloatingText({
+            x: pos.x,
+            y: pos.y - 34,
+            vy: -42,
+            text: `+${formatAmount(total)} 蜜魂夺回!`,
+            color: '#8effd2',
+            strokeColor: '#0c3626',
+            scale: 1.24,
+            maxAge: 1.9,
+            isCrit: true,
+          });
+          if (showSpeechBubbles && ev.line) {
+            this.spawnBubble({
+              text: ev.line,
+              severity: 'celebrate',
+              anchorKind: 'screen',
+              fallbackX: pos.x,
+              fallbackY: pos.y - 44,
+              duration: 4.5,
+              force: true,
+            });
+          }
+          break;
+        }
+
+        case 'NG_PLUS_ASCEND': {
+          const pos = resolver.getBonfirePos() ?? {
+            x: viewport.width * 0.5,
+            y: viewport.height * 0.5,
+          };
+          this.spawnCelebrationBurst(pos.x, pos.y, 34);
+          this.spawnThermalWave(pos.x, pos.y, 130, '#ffae33');
+          this.spawnSoulsBanner(
+            `NG+${ev.ngPlusLevel} ASCENDED`,
+            '传火周目开启 · 愿薪王指引蜂群',
+            'amber',
+            3.8,
+          );
+          if (showSpeechBubbles && ev.line) {
+            this.spawnBubble({
+              text: ev.line,
+              severity: 'celebrate',
+              anchorKind: 'bonfire',
+              fallbackX: pos.x,
+              fallbackY: pos.y - 48,
+              duration: 5.2,
+              force: true,
+            });
+          }
+          break;
+        }
       }
     }
   }
 
   // =========================================================================
-  // Update & Ambient PRTS Chatter
+  // Update & Ambient PRTS / Ave Mujica / Avatar Chatter
   // =========================================================================
 
   public update(dt: number, snapshot: GameSnapshot | null, resolver: EntityPosResolver): void {
-    // Update particles
     for (let i = this.particles.length - 1; i >= 0; i--) {
       const p = this.particles[i];
       p.age += dt;
@@ -850,7 +2142,6 @@ export class VfxSystem {
       p.rotation += p.vRot * dt;
     }
 
-    // Update floating texts
     for (let i = this.floatingTexts.length - 1; i >= 0; i--) {
       const ft = this.floatingTexts[i];
       ft.age += dt;
@@ -859,10 +2150,9 @@ export class VfxSystem {
         continue;
       }
       ft.y += ft.vy * dt;
-      ft.vy *= Math.pow(0.28, dt); // gentle upward deceleration
+      ft.vy *= Math.pow(0.28, dt);
     }
 
-    // Update speech bubbles
     for (let i = this.bubbles.length - 1; i >= 0; i--) {
       const b = this.bubbles[i];
       b.age += dt;
@@ -871,7 +2161,14 @@ export class VfxSystem {
       }
     }
 
-    // Periodic ambient PRTS / bee chatter
+    for (let i = this.banners.length - 1; i >= 0; i--) {
+      const bn = this.banners[i];
+      bn.age += dt;
+      if (bn.age >= bn.maxAge) {
+        this.banners.splice(i, 1);
+      }
+    }
+
     if (snapshot && !snapshot.paused && snapshot.settings.showSpeechBubbles) {
       this.ambientChatterCooldown -= dt;
       if (this.ambientChatterCooldown <= 0) {
@@ -885,9 +2182,8 @@ export class VfxSystem {
 
   private triggerAmbientChatter(snapshot: GameSnapshot, resolver: EntityPosResolver): void {
     const deployed = snapshot.bees.filter((b) => b.hiveId !== null);
-    if (deployed.length === 0) return;
 
-    // 1. Prioritize urgent frozen bee reminder!
+    // 1. Prioritize urgent frozen bee reminder
     const frozenBees = deployed.filter((b) => b.frost >= 100);
     if (frozenBees.length > 0 && snapshot.settings.showFrostAlerts) {
       const target = pick(frozenBees);
@@ -908,7 +2204,7 @@ export class VfxSystem {
 
     // 2. Chilled bee reminder
     const chilledBees = deployed.filter((b) => b.frost >= 50 && b.frost < 100);
-    if (chilledBees.length > 0 && snapshot.settings.showFrostAlerts && Math.random() < 0.65) {
+    if (chilledBees.length > 0 && snapshot.settings.showFrostAlerts && Math.random() < 0.6) {
       const target = pick(chilledBees);
       const pos = resolver.getBeePos(target.id);
       if (pos) {
@@ -925,9 +2221,67 @@ export class VfxSystem {
       }
     }
 
-    // 3. Swift Tier-3 Resonance brag
+    // 3. Keeper Avatar charming idle voice line (when visible on desktop)
+    if (snapshot.settings.showAvatar !== false && Math.random() < 0.28) {
+      const avPos = resolver.getAvatarPos();
+      const avatarId = snapshot.settings.avatarId ?? 'doctor';
+      const entry = snapshot.catalog?.avatars?.[avatarId];
+      if (avPos && entry && entry.chatter.length > 0) {
+        this.spawnBubble({
+          text: pick(entry.chatter),
+          severity: avatarId === 'sakiko' ? 'gothic' : avatarId === 'shu' ? 'celebrate' : 'info',
+          anchorKind: 'avatar',
+          fallbackX: avPos.x,
+          fallbackY: avPos.y - 44,
+          duration: 4.6,
+        });
+        return;
+      }
+    }
+
+    // 3b. Soulsborne ground-message banter near Bonfire when not casual
+    if (snapshot.souls && snapshot.souls.difficulty !== 'casual' && Math.random() < 0.2) {
+      const bfPos = resolver.getBonfirePos();
+      if (bfPos) {
+        this.spawnBubble({
+          text: pick(SOULS_GROUND_MESSAGES),
+          severity: snapshot.souls.bonfireFuel <= 0 ? 'warn' : 'celebrate',
+          anchorKind: 'bonfire',
+          fallbackX: bfPos.x,
+          fallbackY: bfPos.y - 44,
+          duration: 4.6,
+        });
+        return;
+      }
+    }
+
+    if (deployed.length === 0) return;
+
+    // 4. Ave Mujica banter when collab bees are flying
+    const aveBees = deployed.filter((b) => b.faction === 'avemujica' || b.aveMujicaMember != null);
+    if (aveBees.length > 0 && Math.random() < 0.32) {
+      const target = pick(aveBees);
+      const pos = resolver.getBeePos(target.id);
+      if (pos) {
+        const memberQuote = target.aveMujicaMember
+          ? snapshot.catalog?.aveMujicaMembers?.[target.aveMujicaMember]?.quote
+          : undefined;
+        this.spawnBubble({
+          text: memberQuote && Math.random() < 0.55 ? memberQuote : pick(AVEMUJICA_CHATTER),
+          severity: 'gothic',
+          anchorKind: 'bee',
+          anchorId: target.id,
+          fallbackX: pos.x,
+          fallbackY: pos.y,
+          duration: 4.5,
+        });
+        return;
+      }
+    }
+
+    // 5. Swift Tier-3 Resonance brag
     const tier3Hive = snapshot.hives.find((h) => snapshot.computedHives[h.id]?.swiftTier3Active);
-    if (tier3Hive && Math.random() < 0.28) {
+    if (tier3Hive && Math.random() < 0.25) {
       const swiftInHive = deployed.find((b) => b.hiveId === tier3Hive.id && b.type === 'swift');
       if (swiftInHive) {
         const pos = resolver.getBeePos(swiftInHive.id);
@@ -946,7 +2300,7 @@ export class VfxSystem {
       }
     }
 
-    // 4. Random bee operator line or caring Doctor reminder
+    // 6. Random bee operator line or caring Doctor reminder
     const target = pick(deployed);
     const pos = resolver.getBeePos(target.id);
     if (!pos) return;
@@ -970,6 +2324,7 @@ export class VfxSystem {
     this.renderParticles(ctx);
     this.renderFloatingTexts(ctx);
     this.renderSpeechBubbles(ctx, resolver);
+    this.renderSoulsBanners(ctx, resolver);
   }
 
   private renderParticles(ctx: CanvasRenderingContext2D): void {
@@ -1016,6 +2371,115 @@ export class VfxSystem {
                 );
               }
             }
+          }
+          break;
+        }
+
+        case 'note': {
+          const sway = Math.sin(p.rotation) * 5;
+          const cell = Math.max(1.5, p.size);
+          const halfW = (NOTE_MATRIX[0].length * cell) / 2;
+          const halfH = (NOTE_MATRIX.length * cell) / 2;
+          const ox = p.x + sway - halfW;
+          const oy = p.y - halfH;
+          // Crisp dark backdrop for legibility on bright wallpapers
+          ctx.fillStyle = 'rgba(18, 10, 22, 0.7)';
+          for (let r = 0; r < NOTE_MATRIX.length; r++) {
+            for (let c = 0; c < NOTE_MATRIX[r].length; c++) {
+              if (NOTE_MATRIX[r][c]) {
+                ctx.fillRect(
+                  Math.round(ox + c * cell) + 1,
+                  Math.round(oy + r * cell) + 1,
+                  Math.ceil(cell),
+                  Math.ceil(cell),
+                );
+              }
+            }
+          }
+          ctx.fillStyle = p.color;
+          for (let r = 0; r < NOTE_MATRIX.length; r++) {
+            for (let c = 0; c < NOTE_MATRIX[r].length; c++) {
+              if (NOTE_MATRIX[r][c]) {
+                ctx.fillRect(
+                  Math.round(ox + c * cell),
+                  Math.round(oy + r * cell),
+                  Math.ceil(cell),
+                  Math.ceil(cell),
+                );
+              }
+            }
+          }
+          break;
+        }
+
+        case 'rice': {
+          ctx.translate(p.x, p.y);
+          ctx.rotate(p.rotation);
+          const s = p.size;
+          ctx.fillStyle = p.secondaryColor ?? '#e09a24';
+          ctx.fillRect(Math.round(-s * 0.65), Math.round(-s * 0.35), Math.max(2, Math.round(s * 1.3)), Math.max(2, Math.round(s * 0.7)));
+          ctx.fillStyle = p.color;
+          ctx.fillRect(Math.round(-s * 0.45), Math.round(-s * 0.25), Math.max(2, Math.round(s * 0.9)), Math.max(1, Math.round(s * 0.5)));
+          break;
+        }
+
+        case 'laser': {
+          const ex = p.endX ?? p.x;
+          const ey = p.endY ?? p.y;
+          ctx.lineCap = 'round';
+          ctx.strokeStyle = p.secondaryColor ?? '#ff3657';
+          ctx.lineWidth = Math.max(2, (p.size + 4) * (1 - t * 0.65));
+          ctx.beginPath();
+          ctx.moveTo(p.x, p.y);
+          ctx.lineTo(ex, ey);
+          ctx.stroke();
+
+          ctx.strokeStyle = p.color;
+          ctx.lineWidth = Math.max(1.2, p.size * 0.65 * (1 - t * 0.5));
+          ctx.beginPath();
+          ctx.moveTo(p.x, p.y);
+          ctx.lineTo(ex, ey);
+          ctx.stroke();
+          break;
+        }
+
+        case 'ripple': {
+          const r1 = p.size * (0.22 + 0.88 * Math.sqrt(t));
+          ctx.strokeStyle = p.color;
+          ctx.lineWidth = Math.max(1.5, 3.2 * (1 - t));
+          ctx.beginPath();
+          ctx.arc(p.x, p.y, r1, 0, Math.PI * 2);
+          ctx.stroke();
+
+          if (t > 0.14) {
+            const t2 = (t - 0.14) / 0.86;
+            const r2 = p.size * (0.14 + 0.68 * Math.sqrt(t2));
+            ctx.strokeStyle = p.secondaryColor ?? '#7de2fc';
+            ctx.lineWidth = Math.max(1, 2.2 * (1 - t2));
+            ctx.beginPath();
+            ctx.arc(p.x, p.y, r2, 0, Math.PI * 2);
+            ctx.stroke();
+          }
+          break;
+        }
+
+        case 'crate': {
+          const s = Math.round(p.size);
+          const crateImg = this.sprites?.get(ICON_SPRITES.crate);
+          if (crateImg) {
+            ctx.imageSmoothingEnabled = false;
+            ctx.drawImage(crateImg, Math.round(p.x - s / 2), Math.round(p.y - s / 2), s, s);
+          } else {
+            const rx = Math.round(p.x - s / 2);
+            const ry = Math.round(p.y - s / 2);
+            ctx.fillStyle = '#242b38';
+            ctx.fillRect(rx, ry, s, s);
+            ctx.strokeStyle = p.color;
+            ctx.lineWidth = 2;
+            ctx.strokeRect(rx, ry, s, s);
+            ctx.fillStyle = '#38d9c0';
+            ctx.fillRect(rx + 2, ry + 2, 3, 3);
+            ctx.fillRect(rx + s - 5, ry + 2, 3, 3);
           }
           break;
         }
@@ -1071,7 +2535,6 @@ export class VfxSystem {
           ctx.beginPath();
           ctx.arc(p.x, p.y, r, 0, Math.PI * 2);
           ctx.stroke();
-          // 4 tactical ticks
           ctx.strokeStyle = p.secondaryColor ?? '#fff099';
           ctx.beginPath();
           ctx.moveTo(p.x - r - 5, p.y);
@@ -1083,6 +2546,52 @@ export class VfxSystem {
           ctx.moveTo(p.x, p.y + r - 4);
           ctx.lineTo(p.x, p.y + r + 5);
           ctx.stroke();
+          break;
+        }
+
+        case 'parry-clash': {
+          // Iconic Sekiro golden-white crossed steel parry flash
+          const arm = p.size * (0.55 + 0.75 * Math.sqrt(t));
+          const core = Math.max(2, 6 * (1 - t));
+          ctx.translate(p.x, p.y);
+          ctx.rotate(p.rotation);
+
+          ctx.strokeStyle = p.secondaryColor ?? '#ff7b24';
+          ctx.lineWidth = core + 4;
+          ctx.lineCap = 'round';
+          ctx.beginPath();
+          ctx.moveTo(-arm, -arm * 0.45);
+          ctx.lineTo(arm, arm * 0.45);
+          ctx.moveTo(-arm * 0.45, arm);
+          ctx.lineTo(arm * 0.45, -arm);
+          ctx.stroke();
+
+          ctx.strokeStyle = p.color;
+          ctx.lineWidth = core;
+          ctx.beginPath();
+          ctx.moveTo(-arm * 0.9, -arm * 0.4);
+          ctx.lineTo(arm * 0.9, arm * 0.4);
+          ctx.moveTo(-arm * 0.4, arm * 0.9);
+          ctx.lineTo(arm * 0.4, -arm * 0.9);
+          ctx.stroke();
+
+          ctx.fillStyle = '#ffffff';
+          ctx.beginPath();
+          ctx.arc(0, 0, Math.max(2, 9 * (1 - t)), 0, Math.PI * 2);
+          ctx.fill();
+          break;
+        }
+
+        case 'flame': {
+          const s = Math.max(2, p.size * (1 - t * 0.5));
+          const wobble = Math.sin(t * 14 + p.x) * 2;
+          ctx.fillStyle = p.color;
+          ctx.fillRect(
+            Math.round(p.x + wobble - s / 2),
+            Math.round(p.y - s / 2),
+            Math.round(s),
+            Math.round(s * 1.25),
+          );
           break;
         }
       }
@@ -1136,6 +2645,22 @@ export class VfxSystem {
           b.fallbackX = anchorX;
           b.fallbackY = anchorY;
         }
+      } else if (b.anchorKind === 'avatar') {
+        const p = resolver.getAvatarPos();
+        if (p) {
+          anchorX = p.x;
+          anchorY = p.y - 46;
+          b.fallbackX = anchorX;
+          b.fallbackY = anchorY;
+        }
+      } else if (b.anchorKind === 'bonfire') {
+        const p = resolver.getBonfirePos();
+        if (p) {
+          anchorX = p.x;
+          anchorY = p.y - 46;
+          b.fallbackX = anchorX;
+          b.fallbackY = anchorY;
+        }
       }
 
       const t = b.age / b.maxAge;
@@ -1146,7 +2671,7 @@ export class VfxSystem {
       ctx.globalAlpha = alpha;
       ctx.font = `600 12px 'Segoe UI', 'Microsoft YaHei', sans-serif`;
 
-      const maxLineWidth = 216;
+      const maxLineWidth = 220;
       const lines = this.wrapText(ctx, b.text, maxLineWidth);
       let textW = 0;
       for (const line of lines) {
@@ -1164,18 +2689,20 @@ export class VfxSystem {
       let by = Math.round(anchorY - boxH - 10 + rise);
 
       bx = Math.max(margin, Math.min(vp.width - boxW - margin, bx));
-      by = Math.max(margin, Math.min(vp.height - boxH - 54, by));
+      by = Math.max(margin, Math.min(vp.height - boxH - 56, by));
 
+      const isGothic = b.severity === 'gothic';
       const accent =
         b.severity === 'alert'
           ? '#e4566a'
-          : b.severity === 'warn'
-            ? '#7de2fc'
-            : b.severity === 'celebrate'
-              ? '#f8e081'
-              : '#38d9c0';
+          : isGothic
+            ? '#e62952'
+            : b.severity === 'warn'
+              ? '#7de2fc'
+              : b.severity === 'celebrate'
+                ? '#f8e081'
+                : '#38d9c0';
 
-      // Chamfered Arknights tactical bubble box
       const cut = 6;
       ctx.beginPath();
       ctx.moveTo(bx, by);
@@ -1186,17 +2713,20 @@ export class VfxSystem {
       ctx.lineTo(bx, by + boxH - cut);
       ctx.closePath();
 
-      ctx.fillStyle = 'rgba(18, 21, 27, 0.92)';
+      ctx.fillStyle = isGothic ? 'rgba(24, 12, 28, 0.94)' : 'rgba(18, 21, 27, 0.92)';
       ctx.fill();
-      ctx.strokeStyle = b.severity === 'alert' ? 'rgba(228, 86, 106, 0.85)' : 'rgba(248, 224, 129, 0.42)';
+      ctx.strokeStyle =
+        b.severity === 'alert'
+          ? 'rgba(228, 86, 106, 0.85)'
+          : isGothic
+            ? 'rgba(212, 140, 255, 0.65)'
+            : 'rgba(248, 224, 129, 0.42)';
       ctx.lineWidth = 1;
       ctx.stroke();
 
-      // Left tactical accent bar
       ctx.fillStyle = accent;
       ctx.fillRect(bx, by, 3, boxH - cut);
 
-      // Pointer triangle toward anchor (if anchored to bee/hive)
       if (b.anchorKind !== 'screen') {
         const tailX = Math.max(bx + 12, Math.min(bx + boxW - 12, Math.round(anchorX)));
         ctx.beginPath();
@@ -1204,17 +2734,104 @@ export class VfxSystem {
         ctx.lineTo(tailX + 5, by + boxH);
         ctx.lineTo(tailX, by + boxH + 6);
         ctx.closePath();
-        ctx.fillStyle = 'rgba(18, 21, 27, 0.92)';
+        ctx.fillStyle = isGothic ? 'rgba(24, 12, 28, 0.94)' : 'rgba(18, 21, 27, 0.92)';
         ctx.fill();
       }
 
-      // Text lines
-      ctx.fillStyle = b.severity === 'alert' ? '#ffd6dc' : '#f2f5f9';
+      ctx.fillStyle =
+        b.severity === 'alert' ? '#ffd6dc' : isGothic ? '#ffe6f2' : '#f2f5f9';
       ctx.textAlign = 'left';
       ctx.textBaseline = 'top';
       for (let i = 0; i < lines.length; i++) {
         ctx.fillText(lines[i], bx + padX + 3, by + padY + i * lineH + 1);
       }
+
+      ctx.restore();
+    }
+  }
+
+  /**
+   * Renders iconic full-width translucent Soulsborne banners (`BONFIRE LIT`, `ENEMY FELLED`,
+   * `DARK SPIRIT INVADED`, `HONEY LOST`, `SOULS RETRIEVED`, `NG+ ASCENDED`) directly on canvas
+   * so they NEVER capture or block mouse clicks!
+   */
+  private renderSoulsBanners(ctx: CanvasRenderingContext2D, resolver: EntityPosResolver): void {
+    if (this.banners.length === 0) return;
+    const vp = resolver.getViewport();
+
+    for (const bn of this.banners) {
+      const t = bn.age / bn.maxAge;
+      const fadeIn = Math.min(1, t / 0.14);
+      const fadeOut = t > 0.72 ? Math.max(0, (1 - t) / 0.28) : 1;
+      const alpha = fadeIn * fadeOut;
+      if (alpha <= 0.01) continue;
+
+      const palette =
+        bn.tone === 'crimson'
+          ? { title: '#ff3b57', glow: 'rgba(230, 28, 60, 0.85)', sub: '#ffd6de', rule: 'rgba(255, 70, 96, 0.55)' }
+          : bn.tone === 'dark-crimson'
+            ? { title: '#d9213c', glow: 'rgba(130, 10, 26, 0.92)', sub: '#f5b8c2', rule: 'rgba(185, 24, 48, 0.55)' }
+            : bn.tone === 'emerald'
+              ? { title: '#7cf7c8', glow: 'rgba(46, 204, 146, 0.85)', sub: '#e2fff4', rule: 'rgba(124, 247, 200, 0.55)' }
+              : bn.tone === 'amber'
+                ? { title: '#ffc95c', glow: 'rgba(255, 140, 24, 0.9)', sub: '#fff2cc', rule: 'rgba(255, 196, 82, 0.6)' }
+                : { title: '#f2cc6b', glow: 'rgba(230, 166, 36, 0.88)', sub: '#fff4d4', rule: 'rgba(242, 204, 107, 0.58)' };
+
+      const centerY = Math.round(vp.height * 0.26);
+      const bandH = 104;
+      const topY = centerY - Math.round(bandH / 2);
+
+      ctx.save();
+      ctx.globalAlpha = alpha;
+
+      // Full-width dark translucent Souls vignette strip
+      const bgGrad = ctx.createLinearGradient(0, topY, 0, topY + bandH);
+      bgGrad.addColorStop(0, 'rgba(6, 7, 10, 0)');
+      bgGrad.addColorStop(0.22, 'rgba(8, 9, 13, 0.76)');
+      bgGrad.addColorStop(0.5, 'rgba(8, 9, 13, 0.86)');
+      bgGrad.addColorStop(0.78, 'rgba(8, 9, 13, 0.76)');
+      bgGrad.addColorStop(1, 'rgba(6, 7, 10, 0)');
+      ctx.fillStyle = bgGrad;
+      ctx.fillRect(0, topY, vp.width, bandH);
+
+      // Subtle engraved horizontal hairline rules
+      const ruleW = Math.min(vp.width * 0.62, 680);
+      const ruleX = Math.round((vp.width - ruleW) / 2);
+      const ruleGrad = ctx.createLinearGradient(ruleX, 0, ruleX + ruleW, 0);
+      ruleGrad.addColorStop(0, 'rgba(255,255,255,0)');
+      ruleGrad.addColorStop(0.2, palette.rule);
+      ruleGrad.addColorStop(0.8, palette.rule);
+      ruleGrad.addColorStop(1, 'rgba(255,255,255,0)');
+      ctx.fillStyle = ruleGrad;
+      ctx.fillRect(ruleX, topY + 14, ruleW, 1);
+      ctx.fillRect(ruleX, topY + bandH - 15, ruleW, 1);
+
+      // Dramatic uppercase serif title with subtle expansion as it manifests
+      const scaleX = 0.96 + 0.08 * Math.min(1, t * 1.15);
+      const titleSize = Math.max(24, Math.min(42, Math.round(vp.width * 0.032)));
+      ctx.save();
+      ctx.translate(Math.round(vp.width / 2), centerY - 9);
+      ctx.scale(scaleX, 1);
+      ctx.font = `700 ${titleSize}px 'Georgia', 'Times New Roman', 'Microsoft YaHei', serif`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.shadowColor = palette.glow;
+      ctx.shadowBlur = 18;
+      ctx.lineWidth = 3;
+      ctx.strokeStyle = 'rgba(10, 6, 8, 0.85)';
+      ctx.strokeText(bn.title, 0, 0);
+      ctx.fillStyle = palette.title;
+      ctx.fillText(bn.title, 0, 0);
+      ctx.restore();
+
+      // Clean Chinese subtitle beneath
+      ctx.font = `600 14px 'Segoe UI', 'Microsoft YaHei', sans-serif`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.shadowColor = 'rgba(0, 0, 0, 0.9)';
+      ctx.shadowBlur = 6;
+      ctx.fillStyle = palette.sub;
+      ctx.fillText(bn.subtitle, Math.round(vp.width / 2), centerY + 22);
 
       ctx.restore();
     }

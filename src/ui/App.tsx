@@ -1,5 +1,5 @@
 /**
- * Arknights / PRTS Management Terminal Root (`src/ui/App.tsx`).
+ * Arknights / PRTS Management Terminal Root (`src/ui/App.tsx`, v2.0).
  * Connects to Electron Main authoritative engine via `window.arkBee`.
  */
 
@@ -11,6 +11,7 @@ import { OfflineModal } from './components/OfflineModal';
 import { TopBar } from './components/TopBar';
 import { spriteSrc } from './utils/format';
 import { ArchiveView } from './views/ArchiveView';
+import { ArmoryView } from './views/ArmoryView';
 import { FlowersView } from './views/FlowersView';
 import { HivesView } from './views/HivesView';
 import { ShopView } from './views/ShopView';
@@ -36,7 +37,7 @@ export function App(): React.ReactElement {
     setToast({ id, kind, text });
     toastTimerRef.current = setTimeout(() => {
       setToast((cur) => (cur && cur.id === id ? null : cur));
-    }, 3200);
+    }, 3400);
   }, []);
 
   useEffect(() => {
@@ -59,12 +60,27 @@ export function App(): React.ReactElement {
       if (!alive) return;
       setSnapshot(next);
 
-      // Surface celebratory / important discrete events as brief PRTS toast
       for (const ev of events) {
-        if (ev.type === 'BEE_EVOLVED') {
+        if (
+          ev.type === 'BEE_EVOLVED' ||
+          ev.type === 'AIRDROP_CLAIMED' ||
+          ev.type === 'fever_start' ||
+          ev.type === 'equip_merge' ||
+          ev.type === 'miracle_proc' ||
+          ev.type === 'BONFIRE_LIT' ||
+          ev.type === 'ESTUS_DRINK' ||
+          ev.type === 'ENEMY_FELLED' ||
+          ev.type === 'SOULS_RETRIEVED' ||
+          ev.type === 'NG_PLUS_ASCEND'
+        ) {
           showToast('celebrate', ev.line);
-        } else if (ev.type === 'AIRDROP_CLAIMED') {
-          showToast('celebrate', ev.line);
+        } else if (ev.type === 'INVADER_SPAWN' || ev.type === 'HONEY_LOST') {
+          showToast('error', ev.line);
+        } else if (ev.type === 'AVATAR_CHEER') {
+          showToast(
+            'celebrate',
+            `${ev.text}${ev.honeyBonus > 0 ? ` (+${Math.round(ev.honeyBonus)} 蜂蜜)` : ''}`,
+          );
         }
       }
     });
@@ -94,7 +110,6 @@ export function App(): React.ReactElement {
     };
   }, [showToast]);
 
-  // Keep selectedBeeId valid if the bee was dismissed or save was reset
   useEffect(() => {
     if (!snapshot) return;
     if (selectedBeeId && !snapshot.bees.some((b) => b.id === selectedBeeId)) {
@@ -114,7 +129,10 @@ export function App(): React.ReactElement {
             showToast('error', res.error || '操作未满足执行条件');
           } else if (successMsg) {
             showToast(
-              action.type === 'EVOLVE_BEE' || action.type === 'UNLOCK_TECH'
+              action.type === 'EVOLVE_BEE' ||
+                action.type === 'UNLOCK_TECH' ||
+                action.type === 'MERGE_EQUIP' ||
+                action.type === 'TRIGGER_FEVER'
                 ? 'celebrate'
                 : 'info',
               successMsg,
@@ -145,6 +163,7 @@ export function App(): React.ReactElement {
                   <span className="prts-tag">PRTS</span>
                   <span className="prts-slash">//</span>
                   <span className="prts-brand-name">蜂群协议</span>
+                  <span className="prts-ver mono">v2.0</span>
                 </div>
                 <div className="prts-brand-sub">INITIALIZING NEURAL LINK...</div>
               </div>
@@ -169,7 +188,7 @@ export function App(): React.ReactElement {
         </header>
         <main className="prts-boot-screen">
           <div className="boot-ring" />
-          <div className="boot-title mono">PRTS // RHODES ISLAND APIARY</div>
+          <div className="boot-title mono">PRTS // STRONGHOLD APIARY v2.0</div>
           <div className="boot-sub">正在接入罗德岛桌面蜂群模拟核心...</div>
         </main>
       </div>
@@ -182,7 +201,7 @@ export function App(): React.ReactElement {
         snapshot={snapshot}
         activeTab={activeTab}
         onSelectTab={setActiveTab}
-        onClaimAirdrop={() => handleDispatch({ type: 'CLAIM_AIRDROP' })}
+        onDispatch={handleDispatch}
       />
 
       <main className="prts-main">
@@ -204,6 +223,13 @@ export function App(): React.ReactElement {
         )}
         {activeTab === 'tech' && (
           <TechView
+            snapshot={snapshot}
+            onDispatch={handleDispatch}
+            onNavigateTab={setActiveTab}
+          />
+        )}
+        {activeTab === 'armory' && (
+          <ArmoryView
             snapshot={snapshot}
             onDispatch={handleDispatch}
             onNavigateTab={setActiveTab}

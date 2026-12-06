@@ -1,12 +1,12 @@
 /**
- * Transparent Desktop Pet Overlay Entry (`src/desktop/index.ts`).
- * Runs the 60fps pixel-art canvas renderer, Arknights PRTS mini HUD pill,
- * real-time Windows click-through hit-testing, bee/hive/flower/airdrop interactions,
+ * Transparent Desktop Pet Overlay Entry (`src/desktop/index.ts`, v2.0).
+ * Runs the 60fps pixel-art canvas renderer, Arknights PRTS mini HUD pill (with Armory & FEVER badges),
+ * real-time Windows click-through hit-testing, bee/hive/flower/airdrop/Keeper-Avatar interactions,
  * and clean listener teardown.
  */
 
 import './overlay.css';
-import type { GameAction, GameSnapshot } from '../shared/types';
+import type { ActionResult, GameAction, GameSnapshot } from '../shared/types';
 import { OverlayHud } from './hud';
 import { SpriteBank } from './sprites';
 import type { DragState } from './types';
@@ -55,8 +55,28 @@ class DesktopOverlayApp {
         window.arkBee.openPanel({ tab, hiveId });
       },
       onJumpToFreezingHive: (hiveId) => {
-        this.world.pulseHiveBeacon(hiveId);
+        this.world.pulseHiveBeacon(hiveId, '#e4566a');
         window.arkBee.openPanel({ tab: 'hives', hiveId });
+      },
+      onTriggerFever: (hiveId, isActive) => {
+        if (isActive) {
+          this.world.pulseHiveBeacon(hiveId, '#d48cff');
+          window.arkBee.openPanel({ tab: 'hives', hiveId });
+          return;
+        }
+        void this.dispatchAction({ type: 'TRIGGER_FEVER', hiveId }).then((res) => {
+          if (!res || !res.ok) {
+            this.world.pulseHiveBeacon(hiveId, '#e62952');
+            window.arkBee.openPanel({ tab: 'hives', hiveId });
+          }
+        });
+      },
+      onDrinkEstus: () => {
+        void this.dispatchAction({ type: 'DRINK_ESTUS' });
+      },
+      onStrikeInvader: () => {
+        this.world.triggerInvaderParryVisual();
+        void this.dispatchAction({ type: 'STRIKE_INVADER' });
       },
       onToggleClickThroughLock: () => {
         if (!this.snapshot) return;
@@ -86,13 +106,11 @@ class DesktopOverlayApp {
     this.setInteractive(false, true);
     this.bindEvents();
 
-    // Subscribe to live 5Hz broadcasts + action events first
     this.unsubscribeState = window.arkBee.onStateUpdate(({ snapshot, events }) => {
       if (this.destroyed) return;
       this.applySnapshot(snapshot, events);
     });
 
-    // Fetch immediate initial snapshot
     const initial = await window.arkBee.getState();
     if (this.destroyed) return;
     this.applySnapshot(initial, []);
@@ -120,11 +138,11 @@ class DesktopOverlayApp {
     }
   }
 
-  private async dispatchAction(action: GameAction): Promise<void> {
+  private async dispatchAction(action: GameAction): Promise<ActionResult | null> {
     try {
-      await window.arkBee.dispatch(action);
+      return await window.arkBee.dispatch(action);
     } catch {
-      // Main process unavailable during shutdown; fail silently
+      return null;
     }
   }
 
@@ -165,7 +183,12 @@ class DesktopOverlayApp {
       return;
     }
 
-    if (hit.kind === 'bee' || hit.kind === 'airdrop') {
+    if (
+      hit.kind === 'bee' ||
+      hit.kind === 'airdrop' ||
+      hit.kind === 'invader' ||
+      hit.kind === 'lostSouls'
+    ) {
       this.canvas.style.cursor = 'pointer';
     } else {
       this.canvas.style.cursor = this.snapshot?.settings.layoutLocked ? 'pointer' : 'grab';
@@ -212,6 +235,17 @@ class DesktopOverlayApp {
       return;
     }
 
+    if (hit.kind === 'invader') {
+      this.world.triggerInvaderParryVisual();
+      void this.dispatchAction({ type: 'STRIKE_INVADER' });
+      return;
+    }
+
+    if (hit.kind === 'lostSouls') {
+      void this.dispatchAction({ type: 'RETRIEVE_SOULS' });
+      return;
+    }
+
     if (hit.kind === 'airdrop') {
       void this.dispatchAction({ type: 'CLAIM_AIRDROP' });
       return;
@@ -224,7 +258,7 @@ class DesktopOverlayApp {
       return;
     }
 
-    // Hive or Flower: prepare click / double-click / drag
+    // Hive, Flower, Keeper Avatar, or Soulsborne Bonfire: prepare click / double-click / drag
     this.dragState = {
       kind: hit.kind,
       id: hit.id,
@@ -308,14 +342,29 @@ class DesktopOverlayApp {
       this.world.commitDraggedPosition(finished.kind, finished.id, pos);
       if (finished.kind === 'hive') {
         void this.dispatchAction({ type: 'MOVE_HIVE_POS', hiveId: finished.id, pos });
-      } else {
+      } else if (finished.kind === 'flower') {
         void this.dispatchAction({ type: 'MOVE_FLOWER_POS', flowerId: finished.id, pos });
+      } else if (finished.kind === 'bonfire') {
+        void this.dispatchAction({ type: 'MOVE_BONFIRE_POS', pos });
+      } else {
+        void this.dispatchAction({ type: 'MOVE_AVATAR_POS', pos });
       }
     } else if (e.type === 'pointerup' && this.snapshot) {
       if (finished.kind === 'hive') {
         this.handleHiveClick(finished.id);
       } else if (finished.kind === 'flower') {
         this.world.triggerFlowerClickVisual(finished.id);
+      } else if (finished.kind === 'bonfire') {
+        this.world.triggerBonfireClickVisual();
+        const costHoney = this.snapshot.pricing?.kindleBonfireCost?.honey ?? 60;
+        void this.dispatchAction({ type: 'KINDLE_BONFIRE' }).then((res) => {
+          if (res && !res.ok && costHoney > 0) {
+            this.world.showBonfireCostHint(costHoney);
+          }
+        });
+      } else if (finished.kind === 'avatar') {
+        this.world.triggerAvatarClickVisual();
+        void this.dispatchAction({ type: 'INTERACT_AVATAR' });
       }
     }
 
@@ -338,6 +387,23 @@ class DesktopOverlayApp {
     if (!hive) return;
 
     this.world.triggerHiveTapVisual(hiveId);
+
+    // If FEVER is charged and ready, clicking the hive triggers FEVER TIME!
+    const stats = this.snapshot?.computedHives[hiveId];
+    const feverGauge = stats?.fever ?? hive.fever ?? 0;
+    if (!stats?.feverActive && feverGauge >= 80) {
+      void this.dispatchAction({ type: 'TRIGGER_FEVER', hiveId }).then((res) => {
+        if ((!res || !res.ok) && hive.type === 'ice') {
+          if (hive.patCooldownSec > 0.15) {
+            this.world.showPatCooldownHint(hiveId, hive.patCooldownSec);
+          } else {
+            void this.dispatchAction({ type: 'PAT_HIVE', hiveId });
+          }
+        }
+      });
+      return;
+    }
+
     if (hive.type === 'ice') {
       if (hive.patCooldownSec > 0.15) {
         this.world.showPatCooldownHint(hiveId, hive.patCooldownSec);
@@ -400,8 +466,6 @@ class DesktopOverlayApp {
     this.world.update(dt);
     this.world.render();
 
-    // Re-evaluate hit-test periodically so a flying bee leaving/entering under
-    // a stationary cursor updates Windows click-through seamlessly!
     if (this.hasPointer && !this.dragState && !this.hud.isDragging()) {
       this.hoverCheckAccum += dt;
       if (this.hoverCheckAccum >= HOVER_RECHECK_INTERVAL_SEC) {

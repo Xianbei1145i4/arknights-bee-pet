@@ -8,7 +8,12 @@ import type {
   TechNodeDefinition,
   TechNodeId,
 } from '../../shared/types';
-import { getTechState, spriteSrc, TECH_BRANCH_META } from '../utils/format';
+import {
+  getTechState,
+  spriteSrc,
+  TECH_BRANCH_META,
+  V2_TECH_IDS,
+} from '../utils/format';
 
 export interface TechViewProps {
   snapshot: GameSnapshot;
@@ -72,10 +77,12 @@ export function TechView({
       {/* Top Tech Command Banner */}
       <div className="tech-banner chamfer-md">
         <div className="tech-banner-left">
-          <div className="pane-kicker mono">PRTS RESEARCH // PROTOCOL SKILL TREE</div>
+          <div className="pane-kicker mono">
+            PRTS RESEARCH // v2.0 PROTOCOL SKILL TREE ({snapshot.catalog.techNodes.length} NODES)
+          </div>
           <h2 className="section-title">协议研发加点树</h2>
           <p className="tech-banner-sub">
-            消耗采购中心购得的<strong>研发点数</strong>，按前置依赖依次点亮四大协议分支，解锁卫戍职业蜜蜂、精一/精二晋升、远见/冰蜂巢与九宫满编！
+            消耗采购中心购得的<strong>研发点数</strong>，按前置依赖依次点亮四大协议分支，解锁卫戍职业蜜蜂、<strong>卫戍刷牌扩编</strong>、<strong>维多利亚锻造工坊</strong>、<strong>Ave Mujica 颂乐人偶联动</strong>与九宫满编！
           </p>
         </div>
 
@@ -116,7 +123,6 @@ export function TechView({
           const nodes = nodesByBranch[branch];
           const branchUnlocked = nodes.filter((n) => unlockedSet.has(n.id)).length;
 
-          // Group by tier within each branch so tier-0 parallel roots (e.g. swift + steadfast) sit side-by-side cleanly!
           const tiersMap = new Map<number, TechNodeDefinition[]>();
           for (const node of nodes) {
             const list = tiersMap.get(node.tier);
@@ -145,7 +151,6 @@ export function TechView({
               <div className="tech-branch-body">
                 {sortedTiers.map(([tierNum, tierNodes], tierIdx) => (
                   <React.Fragment key={tierNum}>
-                    {/* Connector bar between tiers */}
                     {tierIdx > 0 && (
                       <div className="tech-tier-connector" aria-hidden="true">
                         <span className="tech-conn-line" />
@@ -159,17 +164,30 @@ export function TechView({
                       {tierNodes.map((node) => {
                         const evalRes = getTechState(snapshot, node);
                         const isHighlighted = highlightedId === node.id;
+                        const isV2 = V2_TECH_IDS.has(node.id);
+                        const isAveNode = node.id === 'avemujica_protocol';
 
                         return (
                           <div
                             key={node.id}
                             className={`tech-node tech-node--${evalRes.state} ${
                               isHighlighted ? 'is-highlighted' : ''
-                            }`}
+                            } ${isAveNode ? 'is-avemujica-node' : ''}`}
                             onMouseEnter={() => setHighlightedId(null)}
                           >
                             <div className="tn-head">
-                              <span className="tn-name">{node.name}</span>
+                              <span className="tn-name">
+                                {node.name}
+                                {isV2 && (
+                                  <span
+                                    className={`tn-v2-tag mono ${
+                                      isAveNode ? 'is-gothic' : ''
+                                    }`}
+                                  >
+                                    {isAveNode ? '联动' : 'v2'}
+                                  </span>
+                                )}
+                              </span>
                               <span
                                 className={`tn-cost mono ${
                                   evalRes.state === 'unlocked'
@@ -196,7 +214,6 @@ export function TechView({
 
                             <p className="tn-desc">{node.description}</p>
 
-                            {/* Prerequisite pills (shows cross-branch & OR prereqs transparently) */}
                             {(node.requiresAll.length > 0 || node.requiresAny.length > 0) && (
                               <div className="tn-prereqs">
                                 {node.requiresAll.map((reqId) => {
@@ -241,12 +258,13 @@ export function TechView({
                               </div>
                             )}
 
-                            {/* Unlock action button */}
                             {evalRes.state !== 'unlocked' && (
                               <div className="tn-foot">
                                 {evalRes.state === 'available' ? (
                                   <button
-                                    className="prts-btn prts-btn--gold prts-btn--xs prts-btn--full"
+                                    className={`prts-btn ${
+                                      isAveNode ? 'prts-btn--gothic' : 'prts-btn--gold'
+                                    } prts-btn--xs prts-btn--full`}
                                     onClick={() =>
                                       onDispatch(
                                         { type: 'UNLOCK_TECH', techId: node.id },

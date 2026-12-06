@@ -6,15 +6,20 @@ import {
   HIVE_SLOTS,
   MAX_HIVES,
   type BeeEntity,
+  type EquipInstance,
   type GameAction,
   type GameSnapshot,
   type SynergyKind,
 } from '../../shared/types';
 import {
+  beeSpriteId,
   canAfford,
+  factionSpriteSrc,
   formatCompactRate,
+  formatNum,
   formatPercent,
   formatRate,
+  getEquipDisplayName,
   hasTech,
   HIVE_SHORT_TAG,
   spriteSrc,
@@ -74,6 +79,14 @@ export function HivesView({
   const hiveComputed = selectedHive ? snapshot.computedHives[selectedHive.id] ?? null : null;
   const hiveMeta = selectedHive ? snapshot.catalog.hives[selectedHive.type] : null;
 
+  const equipById = useMemo(() => {
+    const map = new Map<string, EquipInstance>();
+    for (const inst of snapshot.equipInventory ?? []) {
+      map.set(inst.id, inst);
+    }
+    return map;
+  }, [snapshot.equipInventory]);
+
   // Map 12 slots for selected hive
   const slotBees = useMemo<(BeeEntity | null)[]>(() => {
     const arr: (BeeEntity | null)[] = Array(HIVE_SLOTS).fill(null);
@@ -106,6 +119,24 @@ export function HivesView({
       ? selectedBee.slotIndex
       : null;
 
+  // Core & Sub Covenants to show in the Covenant Synergy Bar
+  const visibleCoreCovenants = useMemo(() => {
+    const list = (hiveComputed?.activeCoreCovenants ?? []).filter((c) => c.count > 0);
+    return [...list].sort((a, b) => b.tier - a.tier || b.count - a.count);
+  }, [hiveComputed?.activeCoreCovenants]);
+
+  const visibleSubCovenants = useMemo(() => {
+    const list = (hiveComputed?.activeSubCovenants ?? []).filter((s) => s.count > 0);
+    return [...list].sort((a, b) => b.tier - a.tier || b.count - a.count);
+  }, [hiveComputed?.activeSubCovenants]);
+
+  const showFeverBar = Boolean(
+    hiveComputed &&
+      (hiveComputed.feverActive ||
+        hiveComputed.fever > 0 ||
+        visibleCoreCovenants.some((c) => c.id === 'avemujica')),
+  );
+
   const findFirstEmptySlot = (): number | null => {
     for (let i = 0; i < HIVE_SLOTS; i++) {
       if (!slotBees[i]) return i;
@@ -133,7 +164,6 @@ export function HivesView({
     if (!selectedHive) return;
     const occupant = slotBees[slotIdx];
 
-    // Case 1: Swap mode or Shift+Click with a bee selected in this hive
     if (selectedSlotInHive !== null && (swapMode || e.shiftKey)) {
       if (selectedSlotInHive !== slotIdx) {
         onDispatch({
@@ -147,7 +177,6 @@ export function HivesView({
       return;
     }
 
-    // Case 2: Clicking an EMPTY slot while a bee is selected -> move/place it there!
     if (!occupant && selectedBee) {
       if (selectedBee.hiveId === selectedHive.id && selectedBee.slotIndex !== null) {
         onDispatch({
@@ -168,7 +197,6 @@ export function HivesView({
       return;
     }
 
-    // Case 3: Normal select
     if (occupant) {
       onSelectBee(occupant.id);
     } else {
@@ -176,7 +204,6 @@ export function HivesView({
     }
   };
 
-  // Drag & Drop Handlers
   const handleDragStartSlot = (e: React.DragEvent, bee: BeeEntity, slotIdx: number) => {
     const payload: DragPayload = { source: 'slot', beeId: bee.id, fromSlot: slotIdx };
     e.dataTransfer.setData('application/json', JSON.stringify(payload));
@@ -217,7 +244,7 @@ export function HivesView({
         });
       }
     } catch {
-      // Ignore invalid external drag payload
+      // Ignore invalid drag payload
     }
   };
 
@@ -254,6 +281,27 @@ export function HivesView({
   const warmerTechUnlocked = hasTech(snapshot, 'unlock_warmer');
   const canAffordWarmer = canAfford(snapshot.currencies, snapshot.pricing.warmerCost);
 
+  // v2.0 Soulsborne Crisis telemetry
+  const souls = snapshot.souls;
+  const bonfireFuelPct = Math.min(100, Math.max(0, Math.round(souls.bonfireFuel)));
+  const bonfireLitSec = Math.max(0, (souls.bonfireLitUntil - snapshot.now) / 1000);
+  const estusCdSec = Math.max(0, (souls.estusCooldownUntil - snapshot.now) / 1000);
+  const estusHasteSec = Math.max(0, (souls.estusHasteUntil - snapshot.now) / 1000);
+  const invaderLeftSec = souls.invader
+    ? Math.max(0, (souls.invader.expiresAt - snapshot.now) / 1000)
+    : 0;
+  const lostSoulsLeftSec = souls.lostSouls
+    ? Math.max(0, (souls.lostSouls.expiresAt - snapshot.now) / 1000)
+    : 0;
+  const canAffordKindle = canAfford(snapshot.currencies, snapshot.pricing.kindleBonfireCost);
+  const showSoulsStrip =
+    souls.difficulty === 'souls' ||
+    souls.bonfireFuel < 100 ||
+    bonfireLitSec > 0 ||
+    estusHasteSec > 0 ||
+    Boolean(souls.invader) ||
+    Boolean(souls.lostSouls);
+
   return (
     <div className="hives-layout">
       {/* LEFT COLUMN: 3×3 Hive Tactical Overview (Max 9 Hives) */}
@@ -278,13 +326,16 @@ export function HivesView({
               const isSelected = selectedHive?.id === hive.id;
               const hasAlert = (hStats?.frozenCount ?? 0) > 0;
               const hasChill = !hasAlert && (hStats?.chilledCount ?? 0) > 0;
+              const hasFever = Boolean(hStats?.feverActive || (hStats?.fever ?? 0) >= 80);
 
               return (
                 <button
                   key={hive.id}
                   className={`hive-tile hive-tile--${hive.type} ${
                     isSelected ? 'is-selected' : ''
-                  } ${hasAlert ? 'has-frost-alert' : ''}`}
+                  } ${hasAlert ? 'has-frost-alert' : ''} ${
+                    hStats?.feverActive ? 'is-fever-tile' : ''
+                  }`}
                   onClick={() => {
                     setSwapMode(false);
                     onDispatch({ type: 'SELECT_HIVE', hiveId: hive.id });
@@ -304,12 +355,20 @@ export function HivesView({
                         ⚡8
                       </span>
                     )}
+                    {hasFever && !hasAlert && (
+                      <span
+                        className="hive-frost-pip is-fever-pip"
+                        title={hStats?.feverActive ? 'FEVER TIME 演出中!' : 'FEVER 已就绪!'}
+                      >
+                        ♫
+                      </span>
+                    )}
                     {hasAlert && (
                       <span className="hive-frost-pip is-frozen" title="有蜜蜂已冻结！">
                         ❄{hStats?.frozenCount}
                       </span>
                     )}
-                    {hasChill && (
+                    {hasChill && !hasFever && (
                       <span className="hive-frost-pip is-chilled" title="有蜜蜂受寒">
                         ❄
                       </span>
@@ -431,21 +490,160 @@ export function HivesView({
                 className="prts-btn prts-btn--gold prts-btn--sm"
                 onClick={() => onNavigateTab('shop')}
               >
-                + 招募蜜蜂
+                + 卫戍刷牌
               </button>
               <button
-                className="prts-btn prts-btn--ghost prts-btn--sm"
-                onClick={() => onNavigateTab('shop')}
+                className="prts-btn prts-btn--cyan prts-btn--sm"
+                onClick={() => onNavigateTab('armory')}
               >
-                蜂箱改型
+                装备工坊
               </button>
             </div>
           </div>
         )}
       </aside>
 
-      {/* CENTER COLUMN: Thermal Control (if Ice) + 4×3 Tactical Board + Reserve Bench */}
+      {/* CENTER COLUMN: Soulsborne Crisis / Thermal Control / FEVER + Covenant Synergy Bar + 4×3 Board + Reserve Bench */}
       <section className="hives-center-pane">
+        {/* v2.0 Soulsborne Crisis & Bonfire Control Strip */}
+        {showSoulsStrip && (
+          <div
+            className={`souls-strip ${
+              souls.invader
+                ? 'is-invaded'
+                : souls.bonfireFuel <= 0
+                  ? 'is-ash'
+                  : souls.bonfireFuel < 35
+                    ? 'is-dim'
+                    : bonfireLitSec > 0
+                      ? 'is-kindled'
+                      : ''
+            }`}
+          >
+            <div className="souls-strip-row">
+              {/* Bonfire Fuel + Kindle */}
+              <div className="souls-bonfire-box">
+                <img src={spriteSrc(ICON_SPRITES.bonfire)} alt="传火篝火" className="px-img-20" />
+                <div className="souls-fuel-col">
+                  <div className="souls-fuel-top">
+                    <span className="souls-kicker">
+                      {souls.bonfireFuel <= 0
+                        ? '⚠ 无火余灰（渗寒 -25%蜜）'
+                        : bonfireLitSec > 0
+                          ? `🔥 初火旺盛 (${bonfireLitSec.toFixed(0)}s)`
+                          : souls.bonfireFuel < 35
+                            ? '余火将熄 · 速添薪!'
+                            : '初火余温'}
+                    </span>
+                    <span className="mono souls-fuel-pct">{bonfireFuelPct}%</span>
+                  </div>
+                  <div className="souls-fuel-track">
+                    <div
+                      className={`souls-fuel-fill ${
+                        bonfireFuelPct === 0
+                          ? 'is-out'
+                          : bonfireFuelPct < 35
+                            ? 'is-low'
+                            : ''
+                      }`}
+                      style={{ width: `${bonfireFuelPct}%` }}
+                    />
+                  </div>
+                </div>
+                <button
+                  className="souls-ctrl-btn is-kindle"
+                  disabled={!canAffordKindle}
+                  title="消耗蜂蜜向篝火添薪：+55 燃料、补满 3 瓶原素蜜瓶、全箱驱寒 -20"
+                  onClick={() => onDispatch({ type: 'KINDLE_BONFIRE' })}
+                >
+                  <span>🔥 添薪</span>
+                  <CostPills
+                    cost={snapshot.pricing.kindleBonfireCost}
+                    currencies={snapshot.currencies}
+                    compact
+                  />
+                </button>
+              </div>
+
+              {/* Estus Honey Flask */}
+              <button
+                className={`souls-ctrl-btn is-estus ${estusHasteSec > 0 ? 'is-haste' : ''}`}
+                disabled={souls.estusCharges <= 0 || estusCdSec > 0}
+                title="痛饮原素蜜瓶：瞬间解冻全部蜂箱 + 10秒 +50% 全局速度（15s 冷却）"
+                onClick={() => onDispatch({ type: 'DRINK_ESTUS' })}
+              >
+                <img src={spriteSrc(ICON_SPRITES.estus)} alt="原素蜜瓶" className="px-img-16" />
+                <span>
+                  {estusHasteSec > 0
+                    ? `原素澎湃 ${estusHasteSec.toFixed(0)}s`
+                    : estusCdSec > 0
+                      ? `冷却 ${estusCdSec.toFixed(1)}s`
+                      : `原素蜜瓶 ${souls.estusCharges}/${souls.estusMaxCharges}`}
+                </span>
+              </button>
+            </div>
+
+            {/* Active Dark Spirit Invader Row */}
+            {souls.invader && (
+              <div className="souls-crisis-banner is-invader">
+                <div className="scb-left">
+                  <img
+                    src={spriteSrc(ICON_SPRITES.bossInvader)}
+                    alt="暗灵入侵"
+                    className="px-img-24"
+                  />
+                  <div className="scb-info">
+                    <div className="scb-title">
+                      <strong>{souls.invader.title}</strong>
+                      <span className="mono scb-timer">剩余 {invaderLeftSec.toFixed(1)}s</span>
+                    </div>
+                    <div className="invader-hp-track">
+                      <div
+                        className="invader-hp-fill"
+                        style={{
+                          width: `${Math.min(
+                            100,
+                            Math.max(0, (souls.invader.hp / Math.max(1, souls.invader.maxHp)) * 100),
+                          )}%`,
+                        }}
+                      />
+                    </div>
+                  </div>
+                </div>
+                <button
+                  className="souls-parry-btn"
+                  onClick={() => onDispatch({ type: 'STRIKE_INVADER' })}
+                >
+                  ⚔ 速点弹反! ({souls.invader.hp}/{souls.invader.maxHp})
+                </button>
+              </div>
+            )}
+
+            {/* Active Lost Souls Orb Row */}
+            {souls.lostSouls && (
+              <div className="souls-crisis-banner is-orb">
+                <div className="scb-left">
+                  <img
+                    src={spriteSrc(ICON_SPRITES.soulOrb)}
+                    alt="失落蜜魂"
+                    className="px-img-20"
+                  />
+                  <span className="scb-orb-text">
+                    失落蜜魂遗落桌面：<strong className="mono txt-gold">{formatNum(souls.lostSouls.honeyAmount)} 蜂蜜</strong>
+                    <span className="mono scb-timer">（{Math.ceil(lostSoulsLeftSec)}s 后消散）</span>
+                  </span>
+                </div>
+                <button
+                  className="souls-retrieve-btn"
+                  onClick={() => onDispatch({ type: 'RETRIEVE_SOULS' })}
+                >
+                  ✦ 跑尸拾回蜜魂 (+10%)
+                </button>
+              </div>
+            )}
+          </div>
+        )}
+
         {/* Kjerag Thermal Control Strip (Ice Hive Exclusive) */}
         {selectedHive && selectedHive.type === 'ice' && hiveComputed && (
           <div
@@ -463,13 +661,12 @@ export function HivesView({
                 {hiveComputed.frozenCount > 0
                   ? `警报！${hiveComputed.frozenCount} 只蜜蜂已冻僵！快点搓暖或释放热能脉冲！`
                   : hiveComputed.chilledCount > 0
-                    ? `${hiveComputed.chilledCount} 只蜜蜂正在受寒打颤（速度 -30%）`
-                    : '谢拉格极寒蜂巢运行正常 · 冰蜂蜜持续酿造中'}
+                    ? `${hiveComputed.chilledCount} 只蜜蜂受寒（-30%速）`
+                    : '谢拉格极寒蜂巢运行正常 · 冰蜂蜜酿造中'}
               </span>
             </div>
 
             <div className="kjerag-controls">
-              {/* Originium Warmer Toggle or Install */}
               {selectedHive.hasWarmer ? (
                 <button
                   className={`kjerag-ctrl-btn ${selectedHive.warmerOn ? 'is-warm-on' : 'is-warm-off'}`}
@@ -481,7 +678,7 @@ export function HivesView({
                     alt="源石暖炉"
                     className="px-img-16"
                   />
-                  <span>{selectedHive.warmerOn ? '暖炉已开启 (-65%寒)' : '暖炉已关闭'}</span>
+                  <span>{selectedHive.warmerOn ? '暖炉运行 (-65%寒)' : '暖炉已关'}</span>
                 </button>
               ) : warmerTechUnlocked ? (
                 <button
@@ -507,11 +704,10 @@ export function HivesView({
                   className="kjerag-ctrl-btn is-locked"
                   onClick={() => onNavigateTab('tech')}
                 >
-                  🔒 解锁源石暖炉工艺 →
+                  🔒 解锁源石暖炉 →
                 </button>
               )}
 
-              {/* Thermal Pulse with live 30s cooldown progress */}
               {selectedHive.hasWarmer && (
                 <button
                   className="kjerag-ctrl-btn is-pulse"
@@ -535,12 +731,11 @@ export function HivesView({
                   <span className="cd-label">
                     {selectedHive.heatPulseCooldownSec > 0
                       ? `热能脉冲 (${selectedHive.heatPulseCooldownSec.toFixed(1)}s)`
-                      : '🔥 热能脉冲 (-60寒)'}
+                      : '🔥 热能脉冲'}
                   </span>
                 </button>
               )}
 
-              {/* Pat Hive with live 5s cooldown */}
               <button
                 className="kjerag-ctrl-btn is-pat"
                 disabled={selectedHive.patCooldownSec > 0}
@@ -558,10 +753,128 @@ export function HivesView({
                 <span className="cd-label">
                   {selectedHive.patCooldownSec > 0
                     ? `轻拍 (${selectedHive.patCooldownSec.toFixed(1)}s)`
-                    : '❄ 轻拍除霜 (-15寒)'}
+                    : '❄ 轻拍除霜'}
                 </span>
               </button>
             </div>
+          </div>
+        )}
+
+        {/* Ave Mujica Gothic FEVER Strip */}
+        {selectedHive && hiveComputed && showFeverBar && (
+          <div
+            className={`fever-strip ${
+              hiveComputed.feverActive
+                ? 'is-active'
+                : hiveComputed.fever >= 80
+                  ? 'is-ready'
+                  : 'is-charging'
+            }`}
+          >
+            <div className="fever-left">
+              <img src={spriteSrc(ICON_SPRITES.fever)} alt="FEVER" className="px-img-20" />
+              <span className="fever-kicker mono">AVE MUJICA // FEVER</span>
+              <div className="fever-meter-wrap">
+                <div className="fever-meter-track">
+                  <div
+                    className="fever-meter-fill"
+                    style={{
+                      width: `${
+                        hiveComputed.feverActive
+                          ? Math.min(100, (hiveComputed.feverRemainingSec / 15) * 100)
+                          : Math.min(100, Math.round(hiveComputed.fever))
+                      }%`,
+                    }}
+                  />
+                </div>
+                <span className="fever-pct mono">
+                  {hiveComputed.feverActive
+                    ? `${hiveComputed.feverRemainingSec.toFixed(1)}s`
+                    : `${Math.round(hiveComputed.fever)}%`}
+                </span>
+              </div>
+            </div>
+
+            <div className="fever-right">
+              {hiveComputed.feverActive ? (
+                <span className="fever-live-pill">
+                  ♫ 毋畏遗忘 · FEVER TIME! 全箱爆产 + 碎冰免疫中
+                </span>
+              ) : hiveComputed.fever >= 80 ? (
+                <button
+                  className="fever-trigger-btn"
+                  onClick={() =>
+                    onDispatch(
+                      { type: 'TRIGGER_FEVER', hiveId: selectedHive.id },
+                      '♫ 毋畏遗忘 · FEVER 狂潮已引爆！',
+                    )
+                  }
+                >
+                  ♫ 触发 FEVER 狂潮！
+                </button>
+              ) : (
+                <span className="fever-hint">满 80% 可手动引爆 / 100% 自动狂潮</span>
+              )}
+            </div>
+          </div>
+        )}
+
+        {/* v2.0 Stronghold Protocol Covenant Synergy Bar */}
+        {(visibleCoreCovenants.length > 0 || visibleSubCovenants.length > 0) && (
+          <div className="covenant-bar">
+            {visibleCoreCovenants.map((cov) => {
+              const fMeta = snapshot.catalog.factions?.[cov.id];
+              const nextThreshold =
+                cov.count < cov.thresholds[0] ? cov.thresholds[0] : cov.thresholds[1];
+              const tooltipText = fMeta
+                ? `${fMeta.name} (${cov.count}/${nextThreshold})\n` +
+                  `[${cov.thresholds[0]}] ${fMeta.tierDescriptions[0]}\n` +
+                  `[${cov.thresholds[1]}] ${fMeta.tierDescriptions[1]}` +
+                  (cov.stacks > 0 ? `\n当前盟约叠层：${cov.stacks} 层` : '')
+                : cov.summary;
+              return (
+                <div
+                  key={cov.id}
+                  className={`cov-pill cov-tier-${cov.tier}`}
+                  style={{ '--cov-accent': fMeta?.accentColor ?? '#38d9c0' } as React.CSSProperties}
+                  title={tooltipText}
+                >
+                  <img src={factionSpriteSrc(cov.id)} alt={fMeta?.name ?? cov.id} className="px-img-14" />
+                  <span className="cov-name">{fMeta?.name ?? cov.id}</span>
+                  <span className="cov-count mono">
+                    {cov.count}/{nextThreshold}
+                  </span>
+                  {cov.stacks > 0 && (
+                    <span className="cov-stacks mono" title="盟约叠层">
+                      ×{cov.stacks}
+                    </span>
+                  )}
+                </div>
+              );
+            })}
+
+            {visibleSubCovenants.length > 0 && visibleCoreCovenants.length > 0 && (
+              <span className="cov-divider" />
+            )}
+
+            {visibleSubCovenants.map((sub) => {
+              const sMeta = snapshot.catalog.subCovenants?.[sub.id];
+              const tip = sMeta
+                ? `${sMeta.name} (${sub.count}只 · 当前${sub.tier}档)\n${sub.summary || sMeta.description}`
+                : sub.summary;
+              return (
+                <div
+                  key={sub.id}
+                  className={`sub-cov-pill ${sub.tier > 0 ? 'is-active' : ''}`}
+                  style={{ '--sub-accent': sMeta?.accentColor ?? '#93a0b2' } as React.CSSProperties}
+                  title={tip}
+                >
+                  <span className="sub-cov-dot" />
+                  <span>{sMeta?.name ?? sub.id}</span>
+                  <span className="mono">{sub.count}</span>
+                </div>
+              );
+            })}
           </div>
         )}
 
@@ -569,16 +882,12 @@ export function HivesView({
         <div className="board-header">
           <div className="board-header-left">
             <span className="board-title">
-              4×3 战术编队棋盘
-              {selectedHive && (
-                <span className="board-hive-sub"> · {selectedHive.name}</span>
-              )}
+              4×3 战术棋盘
+              {selectedHive && <span className="board-hive-sub"> · {selectedHive.name}</span>}
             </span>
 
             {hiveComputed?.swiftTier3Active ? (
-              <span className="swift-tier3-badge">
-                ⚡ 灵巧三阶共鸣 · 8向加速激活
-              </span>
+              <span className="swift-tier3-badge">⚡ 灵巧三阶 · 8向加速激活</span>
             ) : (hiveComputed?.swiftCount ?? 0) > 0 ? (
               <span
                 className="swift-progress-badge"
@@ -617,14 +926,18 @@ export function HivesView({
               title="开启换位模式后，点击任意另一格即可交换站位（也支持直接拖拽或 Shift+点击）"
               onClick={() => setSwapMode((v) => !v)}
             >
-              {swapMode ? '⇄ 点击目标格...' : '⇄ 换位模式'}
+              {swapMode ? '⇄ 点击目标格...' : '⇄ 换位'}
             </button>
           </div>
         </div>
 
         {/* 4×3 Tactical Honeycomb Grid with SVG Synergy Overlay */}
         <div className="board-stage">
-          <div className="tactical-board-wrap">
+          <div
+            className={`tactical-board-wrap ${
+              hiveComputed?.feverActive ? 'is-fever-board' : ''
+            }`}
+          >
             {hiveComputed && (
               <SynergyOverlay
                 links={hiveComputed.synergyLinks}
@@ -640,24 +953,50 @@ export function HivesView({
                 const col = slotIdx % HIVE_COLS;
                 const beeMeta = bee ? snapshot.catalog.bees[bee.type] : null;
                 const beeStats = bee ? snapshot.computedBees[bee.id] : null;
+                const aveMember = bee?.aveMujicaMember
+                  ? snapshot.catalog.aveMujicaMembers?.[bee.aveMujicaMember]
+                  : null;
+                const fMeta = bee ? snapshot.catalog.factions?.[bee.faction] : null;
+                const subMeta = bee?.subTrait
+                  ? snapshot.catalog.subCovenants?.[bee.subTrait]
+                  : null;
+                const eqInstances = (bee?.equipIds ?? [])
+                  .map((id) => equipById.get(id))
+                  .filter((x): x is EquipInstance => Boolean(x));
+
                 const isSelected = bee !== null && bee.id === selectedBeeId;
                 const isDragOver = dragOverSlot === slotIdx;
-                const isFrozen = bee !== null && (bee.frost >= 100 || beeStats?.frostState === 'frozen');
+                const isFrozen =
+                  bee !== null && (bee.frost >= 100 || beeStats?.frostState === 'frozen');
                 const isChilled =
-                  bee !== null && !isFrozen && (bee.frost >= 50 || beeStats?.frostState === 'chilled');
+                  bee !== null &&
+                  !isFrozen &&
+                  (bee.frost >= 50 || beeStats?.frostState === 'chilled');
                 const canPlaceHere =
-                  !bee && selectedBee !== null && (swapMode || selectedBee.hiveId === null || selectedBee.hiveId === selectedHive?.id);
+                  !bee &&
+                  selectedBee !== null &&
+                  (swapMode ||
+                    selectedBee.hiveId === null ||
+                    selectedBee.hiveId === selectedHive?.id);
                 const isSwapCandidate =
                   swapMode && selectedSlotInHive !== null && selectedSlotInHive !== slotIdx;
+                const auraClass =
+                  beeStats && beeStats.visualAura !== 'none' ? `aura--${beeStats.visualAura}` : '';
 
-                // Tooltip alignment to never clip outside grid
                 const tipVert = row === 0 ? 'tip-below' : 'tip-above';
-                const tipHoriz = col === 0 ? 'tip-left' : col === HIVE_COLS - 1 ? 'tip-right' : 'tip-center';
+                const tipHoriz =
+                  col === 0 ? 'tip-left' : col === HIVE_COLS - 1 ? 'tip-right' : 'tip-center';
+
+                const shortCellName = aveMember
+                  ? aveMember.name.replace('蜂', '')
+                  : beeMeta?.name.replace('蜜蜂', '蜂') ?? '';
+                const cellAccent =
+                  aveMember?.accentColor ?? fMeta?.accentColor ?? beeMeta?.accentColor;
 
                 return (
                   <div
                     key={slotIdx}
-                    className={`grid-cell ${bee ? 'is-occupied' : 'is-empty'} ${
+                    className={`grid-cell ${bee ? 'is-occupied' : 'is-empty'} ${auraClass} ${
                       isSelected ? 'is-selected' : ''
                     } ${isDragOver ? 'is-dragover' : ''} ${
                       isFrozen ? 'is-frozen' : isChilled ? 'is-chilled' : ''
@@ -665,8 +1004,8 @@ export function HivesView({
                       isSwapCandidate ? 'is-swap-target' : ''
                     }`}
                     style={
-                      beeMeta
-                        ? ({ '--bee-accent': beeMeta.accentColor } as React.CSSProperties)
+                      cellAccent
+                        ? ({ '--bee-accent': cellAccent } as React.CSSProperties)
                         : undefined
                     }
                     draggable={Boolean(bee)}
@@ -683,13 +1022,36 @@ export function HivesView({
                     onMouseLeave={() => setHoveredSlot((cur) => (cur === slotIdx ? null : cur))}
                     onClick={(e) => handleSlotClick(slotIdx, e)}
                   >
-                    {/* Coordinate corner */}
-                    <span className="cell-coord mono">{slotCoordLabel(slotIdx)}</span>
+                    {/* Top-left coordinate + faction emblem pip */}
+                    <div className="cell-coord-row">
+                      <span className="cell-coord-txt mono">{slotCoordLabel(slotIdx)}</span>
+                      {bee && (
+                        <img
+                          src={factionSpriteSrc(bee.faction)}
+                          alt={fMeta?.name ?? bee.faction}
+                          className="cell-faction-pip"
+                          draggable={false}
+                        />
+                      )}
+                    </div>
 
                     {bee && beeMeta ? (
                       <>
-                        {/* Top-right badges */}
+                        {/* Top-right badges (equip pips + warm + elite) */}
                         <div className="cell-top-right">
+                          {eqInstances.length > 0 && (
+                            <span
+                              className="cell-eq-pips"
+                              title={`已装备 ${eqInstances.length} 件`}
+                            >
+                              {eqInstances.map((eq) => (
+                                <span
+                                  key={eq.id}
+                                  className={`cell-eq-dot tier--${eq.tier}`}
+                                />
+                              ))}
+                            </span>
+                          )}
                           {bee.warmImmunitySec > 0 && (
                             <span className="cell-warm-tag mono" title="暖洋洋抗寒免疫中">
                               暖{Math.ceil(bee.warmImmunitySec)}s
@@ -707,7 +1069,6 @@ export function HivesView({
                           )}
                         </div>
 
-                        {/* Quick Thaw Button right on cold/frozen cell */}
                         {(isFrozen || isChilled) && (
                           <button
                             className={`cell-thaw-btn ${isFrozen ? 'is-urgent' : ''}`}
@@ -721,13 +1082,12 @@ export function HivesView({
                           </button>
                         )}
 
-                        {/* Bee Pixel Sprite */}
                         <div className="cell-sprite-stage">
                           <PixelSprite
-                            spriteId={beeMeta.spriteId}
-                            flapSpriteId={beeMeta.flapSpriteId}
+                            spriteId={beeSpriteId(bee, false)}
+                            flapSpriteId={beeSpriteId(bee, true)}
                             alt={beeMeta.name}
-                            size={44}
+                            size={40}
                             animateOnHover
                             frozen={isFrozen}
                             chilled={isChilled}
@@ -735,9 +1095,8 @@ export function HivesView({
                           />
                         </div>
 
-                        {/* Bottom name + rate */}
                         <div className="cell-info">
-                          <span className="cell-name">{beeMeta.name.replace('蜜蜂', '蜂')}</span>
+                          <span className="cell-name">{shortCellName}</span>
                           {beeStats && (
                             <span className="cell-rate mono">
                               {isFrozen ? '冻结' : `${beeStats.effectiveSpeedMult.toFixed(1)}×`}
@@ -745,7 +1104,6 @@ export function HivesView({
                           )}
                         </div>
 
-                        {/* Frost Progress Bar when in Ice Hive or frosted */}
                         {(selectedHive?.type === 'ice' || bee.frost > 0) && (
                           <div className="cell-frost-bar">
                             <div
@@ -757,22 +1115,23 @@ export function HivesView({
                           </div>
                         )}
 
-                        {/* Hover Tooltip */}
                         {hoveredSlot === slotIdx && beeStats && (
                           <div className={`cell-tooltip ${tipVert} ${tipHoriz}`}>
                             <div className="tip-head">
-                              <strong>{beeMeta.name}</strong>
+                              <strong>{aveMember ? aveMember.name : beeMeta.name}</strong>
                               <span className="mono">E{bee.elite}</span>
                             </div>
                             <div className="tip-row">
-                              <span>速度</span>
-                              <span className="mono txt-cyan">
-                                {beeStats.effectiveSpeedMult.toFixed(2)}×
+                              <span>阵营 / 特质</span>
+                              <span className="txt-cyan">
+                                {fMeta?.name ?? bee.faction}
+                                {subMeta ? ` · ${subMeta.name}` : ''}
                               </span>
                             </div>
                             <div className="tip-row">
-                              <span>预估蜂蜜</span>
+                              <span>速度 / 蜂蜜</span>
                               <span className="mono txt-gold">
+                                {beeStats.effectiveSpeedMult.toFixed(2)}× ·{' '}
                                 {formatRate(beeStats.estHoneyPerSec)}
                               </span>
                             </div>
@@ -783,6 +1142,11 @@ export function HivesView({
                                   {Math.round(bee.frost)}/100 ({beeStats.netFrostPerSec > 0 ? '+' : ''}
                                   {beeStats.netFrostPerSec.toFixed(1)}/s)
                                 </span>
+                              </div>
+                            )}
+                            {eqInstances.length > 0 && (
+                              <div className="tip-buff txt-gold">
+                                装备：{eqInstances.map((e) => getEquipDisplayName(e, snapshot.catalog)).join('、')}
                               </div>
                             )}
                             {beeStats.swiftAura > 0 && (
@@ -827,13 +1191,13 @@ export function HivesView({
             <div className="bench-title-group">
               <span className="bench-kicker mono">RESERVE BENCH</span>
               <span className="bench-title">待命蜂仓 ({benchBees.length})</span>
-              <span className="bench-hint">拖拽蜜蜂进出棋盘，或点击「部署」快速上场</span>
+              <span className="bench-hint">拖拽进出棋盘，或点击「部署」上场</span>
             </div>
             <button
               className="prts-btn prts-btn--ghost prts-btn--xs"
               onClick={() => onNavigateTab('shop')}
             >
-              + 采购中心招募
+              + 采购中心刷牌
             </button>
           </div>
 
@@ -845,26 +1209,38 @@ export function HivesView({
             ) : (
               benchBees.map((bee) => {
                 const bMeta = snapshot.catalog.bees[bee.type];
+                const aveMember = bee.aveMujicaMember
+                  ? snapshot.catalog.aveMujicaMembers?.[bee.aveMujicaMember]
+                  : null;
+                const fMeta = snapshot.catalog.factions?.[bee.faction];
                 const isSel = bee.id === selectedBeeId;
                 return (
                   <div
                     key={bee.id}
                     className={`bench-chip ${isSel ? 'is-selected' : ''}`}
-                    style={{ '--bee-accent': bMeta.accentColor } as React.CSSProperties}
+                    style={
+                      {
+                        '--bee-accent': aveMember?.accentColor ?? fMeta?.accentColor ?? bMeta.accentColor,
+                      } as React.CSSProperties
+                    }
                     draggable
                     onDragStart={(e) => handleDragStartBench(e, bee)}
                     onClick={() => onSelectBee(bee.id)}
                   >
                     <PixelSprite
-                      spriteId={bMeta.spriteId}
-                      alt={bMeta.name}
+                      spriteId={beeSpriteId(bee, false)}
+                      alt={aveMember ? aveMember.name : bMeta.name}
                       size={28}
                       elite={bee.elite}
                       showEliteBadge
                     />
                     <div className="bench-chip-meta">
-                      <span className="bench-chip-name">{bMeta.name}</span>
-                      <span className="bench-chip-sub mono">E{bee.elite}</span>
+                      <span className="bench-chip-name">
+                        {aveMember ? aveMember.name : bMeta.name}
+                      </span>
+                      <span className="bench-chip-sub mono">
+                        {fMeta?.name ?? bee.faction} · E{bee.elite}
+                      </span>
                     </div>
                     <button
                       className="bench-deploy-btn"
@@ -884,7 +1260,7 @@ export function HivesView({
         </div>
       </section>
 
-      {/* RIGHT COLUMN: Operator Inspector & Promotion Card */}
+      {/* RIGHT COLUMN: Operator Inspector & Equipment / Promotion Card */}
       <BeeInspector
         snapshot={snapshot}
         bee={selectedBee}

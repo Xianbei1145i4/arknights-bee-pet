@@ -1,4 +1,4 @@
-/* Desktop Transparent Overlay & Arknights PRTS Mini HUD Styles (OWNER: `desktop`) */
+/* Desktop Transparent Overlay & Arknights PRTS Mini HUD Styles (OWNER: `desktop`, v2.0) */
 
 * {
   box-sizing: border-box;
@@ -188,6 +188,36 @@ body,
   animation: prts-point-glow 2.2s ease-in-out infinite;
 }
 
+/* Ave Mujica FEVER Badge */
+.prts-hud-fever {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 24px;
+  padding: 0 8px 0 5px;
+  background: linear-gradient(135deg, rgba(230, 41, 82, 0.32), rgba(158, 77, 255, 0.34));
+  border: 1px solid #e62952;
+  color: #ffe2f2;
+  font-family: 'Consolas', 'Segoe UI', monospace;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  cursor: pointer;
+  white-space: nowrap;
+  animation: prts-fever-pulse 1.15s ease-in-out infinite;
+}
+
+.prts-hud-fever.is-active-stage {
+  background: linear-gradient(135deg, rgba(230, 41, 82, 0.52), rgba(158, 77, 255, 0.52));
+  border-color: #d48cff;
+  color: #fff2fb;
+  animation: prts-fever-stage 0.85s ease-in-out infinite;
+}
+
+.prts-hud-fever:hover {
+  filter: brightness(1.2);
+}
+
 .prts-hud-frost {
   display: inline-flex;
   align-items: center;
@@ -212,6 +242,62 @@ body,
 
 .prts-hud-frost:hover {
   filter: brightness(1.18);
+}
+
+/* Soulsborne Estus Flask & Dark Spirit Invasion Controls */
+.prts-hud-estus {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 24px;
+  padding: 0 7px 0 4px;
+  background: rgba(56, 200, 145, 0.16);
+  border: 1px solid rgba(110, 247, 184, 0.58);
+  color: #b8ffe2;
+  font-family: 'Consolas', 'Segoe UI', monospace;
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: filter 0.14s ease, border-color 0.14s ease, opacity 0.14s ease;
+}
+
+.prts-hud-estus:hover {
+  filter: brightness(1.18);
+  border-color: #ffe36b;
+}
+
+.prts-hud-estus.is-surging {
+  background: linear-gradient(135deg, rgba(56, 224, 162, 0.36), rgba(248, 224, 129, 0.32));
+  border-color: #ffe36b;
+  color: #fff6c2;
+  animation: prts-estus-glow 1s ease-in-out infinite;
+}
+
+.prts-hud-estus.is-empty,
+.prts-hud-estus.is-cooling {
+  opacity: 0.55;
+  border-color: rgba(148, 163, 184, 0.45);
+}
+
+.prts-hud-invader {
+  display: inline-flex;
+  align-items: center;
+  height: 24px;
+  padding: 0 8px;
+  background: linear-gradient(135deg, rgba(215, 22, 52, 0.42), rgba(120, 12, 28, 0.55));
+  border: 1px solid #ff3657;
+  color: #ffe2e8;
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+  animation: prts-invader-pulse 0.72s ease-in-out infinite;
+}
+
+.prts-hud-invader:hover {
+  filter: brightness(1.22);
+  border-color: #fff29c;
 }
 
 .prts-hud-actions {
@@ -250,6 +336,12 @@ body,
   color: #fff2a8;
 }
 
+.prts-hud-armory.has-pending {
+  border-color: #f8e081;
+  background: rgba(248, 224, 129, 0.2);
+  animation: prts-armory-pulse 1.5s ease-in-out infinite;
+}
+
 .prts-hud-lock-hint {
   font-size: 10px;
   font-weight: 700;
@@ -260,7 +352,7 @@ body,
   white-space: nowrap;
 }
 
-/* Compact collapsed state */
+/* Compact collapsed state (keeps PRTS, Honey, FEVER, and Freeze Alert visible!) */
 .prts-hud-pill.is-collapsed .prts-stat-ice,
 .prts-hud-pill.is-collapsed .prts-stat-point,
 .prts-hud-pill.is-collapsed .prts-hud-icon-btn:not(.prts-hud-collapse),
@@ -281,6 +373,35 @@ body,
   }
 }
 
+@keyframes prts-armory-pulse {
+  0%, 100% {
+    box-shadow: 0 0 0 rgba(248, 224, 129, 0);
+  }
+  50% {
+    box-shadow: 0 0 10px rgba(248, 224, 129, 0.65);
+  }
+}
+
+@keyframes prts-fever-pulse {
+  0%, 100% {
+    box-shadow: 0 0 0 rgba(230, 41, 82, 0);
+  }
+  50% {
+    box-shadow: 0 0 12px rgba(230, 41, 82, 0.75);
+  }
+}
+
+@keyframes prts-fever-stage {
+  0%, 100% {
+    box-shadow: 0 0 6px rgba(212, 140, 255, 0.55);
+    transform: translateY(0);
+  }
+  50% {
+    box-shadow: 0 0 14px rgba(230, 41, 82, 0.85);
+    transform: translateY(-0.5px);
+  }
+}
+
 @keyframes prts-frost-pulse {
   0%, 100% {
     box-shadow: 0 0 0 rgba(125, 226, 252, 0);
@@ -298,5 +419,25 @@ body,
   50% {
     box-shadow: 0 0 12px rgba(228, 86, 106, 0.72);
     transform: translateY(-0.5px);
+  }
+}
+
+@keyframes prts-estus-glow {
+  0%, 100% {
+    box-shadow: 0 0 0 rgba(110, 247, 184, 0);
+  }
+  50% {
+    box-shadow: 0 0 12px rgba(110, 247, 184, 0.72);
+  }
+}
+
+@keyframes prts-invader-pulse {
+  0%, 100% {
+    box-shadow: 0 0 2px rgba(255, 38, 74, 0.35);
+    transform: translateY(0);
+  }
+  50% {
+    box-shadow: 0 0 14px rgba(255, 38, 74, 0.92);
+    transform: translateY(-1px);
   }
 }

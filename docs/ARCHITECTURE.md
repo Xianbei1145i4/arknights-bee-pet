@@ -145,9 +145,89 @@ npm run smoke
 npm start
 # 或直接双击 Windows 一键无黑框启动脚本：
 .\start.bat
+
+# 7. 打包 Windows x64 免环境绿色版（输出至 release/ArknightsBeePet-win-x64.zip）
+npm run package
 ```
 
 ### 便携打包与镜像说明
 - 若在新的 Windows 机器首次安装 Electron 二进制较慢，可先设置国内镜像：
   `$env:ELECTRON_MIRROR = 'https://npmmirror.com/mirrors/electron/'; node .\node_modules\electron\install.js`
-- 在项目根目录创建一个空文件 `portable.flag` 后，存档将自动保存在项目内的 `save\save.json` 而非 `%APPDATA%`，方便整包压缩发给朋友（合霜博士）即开即玩。
+- 在项目根目录或打包后的 `ArknightsBeePet.exe` 同级目录放置空文件 `portable.flag` 后，存档将自动保存在同级 `save\save.json` 而非 `%APPDATA%`（`src/main/storage.ts` 同时兼容读取 v1 与 v2 存档，引擎在启动时无缝迁移 v1→v2）。
+
+---
+
+## 6. v2.0 卫戍协议全羁绊、装备系统与 Ave Mujica 联动接口契约
+
+> v2.0 数值与文案规范详见 [`docs/GAME_DESIGN_V2.md`](./GAME_DESIGN_V2.md)，以下为 `src/shared/types.ts`、`src/shared/ipc.ts`、`src/shared/assets.ts` 的冻结类型契约（供 Stage 2 的 `engine`、`desktop`、`ui` 并行实现）。
+
+### 6.1 核心类型与常量（`src/shared/types.ts`）
+- **版本与存档迁移**：`SAVE_VERSION = 2`。`storage.ts` 放行 `version: 1` 与 `version: 2`；`engine` 加载 v1 存档时为历史蜜蜂自动补全 `faction: 'rhodes'`、`subTrait: null`、`equipIds: []`，为历史蜂箱补全 `covenantStacks: {}`、`fever: 0`、`feverActiveUntil: 0`，并初始化 `draftOffers`、`equipInventory: []` 与新增 `GameStats` 字段。
+- **7 大核心盟约 + 罗德岛默认阵营（`CoreCovenantId`）**：
+  `'rhodes' | 'kjerag' | 'victoria' | 'kazimierz' | 'yan' | 'aegir' | 'laterano' | 'avemujica'`
+  - 阈值：`avemujica` 为 `[2, 5]`（含 5 位成员人设 `AveMujicaMemberId = 'oblivionis' | 'doloris' | 'mortis' | 'timoris' | 'amoris'`），其余核心阵营为 `[3, 6]`。
+- **13 项次级盟约特质（`SubCovenantId`）**：
+  `'swift' | 'steadfast' | 'assist' | 'precision' | 'farsight' | 'investor' | 'assault' | 'miracle' | 'solitary' | 'mastery' | 'arcane' | 'haste' | 'indomitable'`
+- **15 件装备与 4 级品阶（`EquipItemId` / `EquipTier`）**：
+  - 6 件可 2 合 1 升阶的基础装（`base -> advanced`）：`'hammer' | 'shield' | 'wing' | 'scope' | 'solvent' | 'drink'`
+  - 2 件阵营/联动转职装：`'mask_avemujica' | 'emblem_faction'`（`emblem_faction` 使用 `EquipInstance.targetFaction` 指定目标阵营）
+  - 4 件组合神话装（`combo`）：`'accel_hammer' | 'molten_shield' | 'radiant_scope' | 'gravity_piano'`
+  - 3 件消耗品（`consumable`，装备时立即生效并销毁）：`'covenant_coin' | 'dog_tag' | 'cucumber_mortis'`
+- **装备仓库单一真相源规则（重要！）**：
+  - `snapshot.equipInventory: EquipInstance[]` 保存**玩家拥有的全部装备实例**（包含仓库闲置与已穿戴在蜜蜂身上的装备）。
+  - 某装备 `inst` 是否穿戴中，取决于是否存在某只蜜蜂满足 `bee.equipIds.includes(inst.id)`（格位上限：`E0=1 / E1=2 / E2=3`）。
+  - 所有操作实例的 Action（`EQUIP_ITEM`、`UNEQUIP_ITEM`、`MERGE_EQUIP`、`DISMANTLE_EQUIP`）中的 `itemId` / `itemIdA` / `itemIdB` 均传 **`EquipInstance.id`**（唯一实例 ID，而非 `EquipItemId`）。
+- **新增 3 个科技树节点（共 18 节点 / 30 研发点数，与 `GAME_DESIGN_V2.md §4.3` 对齐）**：
+  - `'draft_expansion'`（`bees` 分支，卫戍刷牌槽位 `3 → 4` + 赠 3 次免费刷新）
+  - `'avemujica_protocol'`（`elite` 分支，解锁 Ave Mujica 五人组进入征召池 + 赠假面舞会面具与睦头人的黄瓜）
+  - `'equip_workshop'`（`hives` 分支，解锁装备库、锻造合成台与 3 选 1 装备补给箱）
+- **新增 10 种 `GameAction`**：
+  - 卫戍刷牌征召：`REFRESH_DRAFT`、`TOGGLE_LOCK_DRAFT`、`BUY_DRAFT_BEE { offerId, targetHiveId? }`
+  - 装备补给箱与工坊：`OPEN_EQUIP_CRATE { tier: 'standard' | 'premium' }`、`PICK_EQUIP_CHOICE { choiceIndex }`、`EQUIP_ITEM { beeId, itemId }`、`UNEQUIP_ITEM { beeId, itemId }`、`MERGE_EQUIP { itemIdA, itemIdB }`、`DISMANTLE_EQUIP { itemId }`
+  - 颂乐人偶狂潮：`TRIGGER_FEVER { hiveId }`
+- **新增 6 种 `GameEvent`**（外加 `HARVEST` 可选标志 `rainbow?` / `radiantLaser?` / `ammoVolley?`）：
+  - `'fever_start'`、`'equip_drop'`、`'equip_merge'`、`'miracle_proc'`、`'aegir_wave'`、`'covenant_stack'`
+- **计算快照扩展**：
+  - `HiveComputedStats`（别名 `ComputedHive`）：新增 `activeCoreCovenants`、`activeSubCovenants`、`fever`、`feverActive`、`feverRemainingSec`、`covenantStacks`。
+  - `BeeComputedStats`（别名 `ComputedBee`）：新增 `effectiveFactions`、`effectiveSubTraits`、`maxEquipSlots`、`equipBonuses`、`hasAdvancedOrComboEquip`、`visualAura`（`'none' | 'gold' | 'molten' | 'radiant' | 'gothic' | 'tidal'`）。
+  - `GameCatalog`：新增 `factions`、`subCovenants`、`aveMujicaMembers`、`equips`、`equipRecipes`，供 `ui` / `desktop` 完全数据驱动渲染。
+  - `ShopPricing`：新增 `draftRefreshCostHoney`、`draftSlotCount`、`equipCrateCosts`、`equipWorkshopUnlocked`、`aveMujicaUnlocked`。
+
+### 6.2 v2.0 资产辅助函数（`src/shared/assets.ts`）
+- `getBeeEntitySpriteId(bee, flap)`：对 `bee.faction === 'avemujica' || bee.aveMujicaMember != null` 自动返回 `bee-avemujica` / `bee-avemujica-flap`，其余返回对应职业像素蜂。
+- `getFactionSpriteId(faction)` / `getFactionSpriteUrl(faction)`：映射 8 个阵营徽章 `faction-*.svg`。
+- `getEquipSpriteId(itemId)` / `getEquipSpriteUrl(itemId)`：通过 `EQUIP_SPRITE_IDS` 精确映射全部 15 件装备图标（含 `equip-mask.svg`、`equip-emblem.svg`、`equip-coin.svg`、`equip-dogtag.svg`、`equip-cucumber.svg` 等）。
+- `ICON_SPRITES` 新增 `aveMujicaBee`、`aveMujicaBeeFlap`、`fever`（`icon-fever.svg`）、`crate`（`icon-crate.svg`）。
+- `PanelTabId`（`src/shared/ipc.ts`）扩展为 `'hives' | 'shop' | 'armory' | 'tech' | 'flowers' | 'archive'`，系统托盘同步提供「打开装备工坊与补给」直达入口。
+
+### 6.3 Stage 2 并行实现要点
+- **`engine` (`src/engine/**`)**：实现 v1→v2 存档迁移、7 核心盟约 + 13 次级盟约计算与 tick/harvest 联动、15 件装备词条/合成/拆解/消耗品、刷牌征召与 3 选 1 补给箱、FEVER 充能与触发、3 个新科技节点，并在 `src/engine/*.test.ts` 中覆盖全部新机制单元测试。
+- **`desktop` (`src/desktop/**`)**：预加载全部新增 v2.0 精灵，按 `getBeeEntitySpriteId` 渲染 Ave Mujica 假面蜂，依据 `computedBee.visualAura` 绘制金芒/炎熔/耀光/哥特/潮汐光环，响应 `'fever_start'`（哥特音符风暴与蜂箱红紫金辉）、`'equip_drop'`、`'miracle_proc'`（彩虹蜂蜜）、`'aegir_wave'`（深海潮汐波纹）、`'HARVEST'` 的 `radiantLaser`/`ammoVolley` 粒子，并支持点击充满 FEVER 的蜂箱触发狂潮与 Ave Mujica 趣味冒泡语录。
+- **`ui` (`src/ui/**`)**：在 `蜂巢编队` 展示蜂箱实时核心/次级盟约激活栏与 Ave Mujica FEVER 进度条/手动开启按钮，在干员详情卡展示阵营/次级特质与装备槽位（E0=1/E1=2/E2=3）；在 `采购中心` 集成卫戍刷牌征召（3→4 选 1 + 锁牌 + 蜂蜜刷新）；在 `装备工坊 (armory)` 提供 3 选 1 装备补给箱、2 合 1 升阶与神话组合合成台、快速穿戴/卸下/拆解；在 `协议研发` 展示新增 3 节点（共 18 节点）。
+
+### 6.4 博士/蜂场主形象（Keeper Avatar）契约
+- **可选形象（`AvatarId`）**：`'doctor' | 'shu' | 'sakiko' | 'amiya' | 'custom'`（博士、黍、丰川祥子、阿米娅、以及本地自定义图片上传）。
+- **设置字段（`DesktopSettings` / 别名 `GameSettings`）**：
+  - `avatarId`（默认 `'doctor'`）、`customAvatarDataUrl`（默认 `null`，UI 端上传图片后须用 Canvas 压缩为 ≤128×128 的 PNG/WebP data URL 再通过 `UPDATE_SETTINGS` 保存，避免存档膨胀）、`customAvatarName`（默认 `'自定义博士'`）、`avatarPos`（默认 `{ x: 0.70, y: 0.86 }`）、`showAvatar`（默认 `true`）。
+- **目录与资产**：`GameCatalog.avatars` 提供各形象的 `AvatarCatalogEntry`（名称、称号、阵营标签、台词与互动语录）；`src/shared/assets.ts` 提供 `AVATAR_SPRITE_IDS` 与 `getAvatarSpriteUrl(avatarId, customAvatarDataUrl?)`（分别映射 `sprites/avatar-doctor.svg`、`avatar-shu.svg`、`avatar-sakiko.svg`、`avatar-amiya.svg` 或自定义 data URL；`renderer/*.html` 的 CSP `img-src` 已允许 `ark-asset:` 与 `data:`）。
+- **交互与事件**：
+  - `MOVE_AVATAR_POS { pos }`：桌面拖拽形象落位（受 `settings.layoutLocked` 约束）；
+  - `INTERACT_AVATAR`：点击桌面形象触发短暂冷却的祝福/打气奖励，引擎发射 `AVATAR_CHEER { avatarId, text, honeyBonus, pos }`，桌面渲染像素祈福粒子 + 专属台词气泡 + 蜂蜜飘字。
+  - PRTS TopBar 左侧/右侧展示当前形象像素头像，设置页（`archive`）支持切换预设形象、上传自定义头像图片、改名与显隐开关。
+
+### 6.5 难度分级、经济调价与魂系受苦模式（Soulsborne Crisis）契约
+- **三档可切换难度（`DifficultyMode = 'casual' | 'standard' | 'souls'`）**：
+  - `casual`（摸鱼休闲）：物价 `0.85×`，寒速 `0.65×`，无暗灵入侵与篝火衰退。
+  - `standard`（卫戍标准，默认）：物价 `1.50×`（抑制 30k 蜂蜜通胀），寒速 `1.00×`，温和可选篝火添薪（`+15%` 温暖增产），无掉魂危机。
+  - `souls`（传火受苦）：物价 `2.40×`，寒速 `1.50×`，勇士收益倍率 `×1.30`，开启全套传火篝火衰退、原素蜜瓶、暗灵大黄蜂入侵弹反与 90 秒失落蜜魂拾取。
+- **状态与目录（`src/shared/types.ts`）**：
+  - `SoulsState` 挂在 `GameSnapshot.souls`（必填）与 `GameSaveData.souls`（可选，旧存档默认初始化为 `'standard'`、燃料 `100`、原素蜜瓶 `3/3`、`ngPlusLevel: 0`）。
+  - `ShopPricing` 新增 `difficultyPriceMult`、`difficultyFrostMult`、`difficultyYieldMult`、`kindleBonfireCost`、`ngPlusCost`；`GameCatalog.difficulties` 提供 3 档难度元信息。
+- **7 种 `GameAction` 与 8 种 `GameEvent`**：
+  - Actions：`SET_DIFFICULTY`、`KINDLE_BONFIRE`、`MOVE_BONFIRE_POS`、`DRINK_ESTUS`、`STRIKE_INVADER`、`RETRIEVE_SOULS`、`ASCEND_NG_PLUS`。
+  - Events：`BONFIRE_LIT`、`ESTUS_DRINK`、`INVADER_SPAWN`、`INVADER_PARRY`、`ENEMY_FELLED`、`HONEY_LOST`、`SOULS_RETRIEVED`、`NG_PLUS_ASCEND`。
+- **资产常量（`src/shared/assets.ts` `ICON_SPRITES`）**：`bonfire`（`sprites/bonfire.svg`）、`bossInvader`（`sprites/boss-invader.svg`）、`soulOrb`（`sprites/soul-orb.svg`）、`estus`（`sprites/icon-estus.svg`）。
+- **Stage 2.5 实现分工**：
+  - `engine`：按难度倍率与 `NG+`（`1.65^ngPlusLevel` 物价、`1.5^ngPlusLevel` 产量）缩放全部商店/升级价格，驱动篝火燃料衰减/余烬惩罚、原素蜜瓶解冻加速、暗灵入侵/弹反/击退/抢蜜掉魂、90s 魂球跑尸与 `ASCEND_NG_PLUS`。
+  - `desktop`：渲染可拖拽的桌面传火篝火（`bonfire.svg` + 火焰强度随燃料变化，左键点击 `KINDLE_BONFIRE`）、暗灵大黄蜂入侵（`boss-invader.svg` + 头顶红血条与倒计时，点击触发 `STRIKE_INVADER` 弹反 `铛!` 火星与 `ENEMY FELLED` / `HONEY LOST` 金红宽屏横幅）、90s 发光 `Lost Souls Orb`（`soul-orb.svg`，点击 `RETRIEVE_SOULS`）以及迷你 HUD 原素蜜瓶快捷按钮（`DRINK_ESTUS`）。
+  - `ui`：TopBar 难度徽章与原素蜜瓶按钮、篝火/暗灵危机警报条（支持面板一键添薪、痛饮原素、弹反暗灵、拾回蜜魂），以及 `archive` / `shop` 中的难度切换卡片与 **传火周目（NG+）** 升阶面板。

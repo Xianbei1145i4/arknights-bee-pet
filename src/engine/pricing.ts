@@ -1,5 +1,5 @@
 /**
- * Economy Pricing, Resource Transactions & Tech Tree Prerequisite Logic
+ * Economy Pricing, Difficulty/NG+ Scaling, Resource Transactions & Tech Tree Rules (v2.0 + Soulsborne)
  * Pure TypeScript, zero DOM/Electron dependencies.
  */
 
@@ -7,7 +7,10 @@ import {
   MAX_HIVES,
   type BeeEntity,
   type BeeType,
+  type CoreCovenantId,
   type Currencies,
+  type DifficultyMode,
+  type EquipCrateTier,
   type FlowerType,
   type HiveType,
   type ResourceCost,
@@ -15,11 +18,20 @@ import {
   type TechNodeId,
 } from '../shared/types';
 import {
+  BASE_DRAFT_REFRESH_COST,
+  BASE_DRAFT_SLOTS,
   BASE_HIVE_CAP,
   BEE_TYPES,
+  COVENANT_STACK_SOFT_CAP,
+  EXPANDED_DRAFT_SLOTS,
   FLOWER_TYPES,
   GAME_CATALOG,
   HIVE_TYPES,
+  MAX_COVENANT_STACKS,
+  MIN_DRAFT_REFRESH_COST,
+  NG_PLUS_FROST_ADD_PER_LEVEL,
+  NG_PLUS_PRICE_SCALE,
+  NG_PLUS_YIELD_SCALE,
   TECH_NODE_MAP,
   WARMER_COST,
 } from './catalog';
@@ -28,21 +40,78 @@ export function roundTo10(value: number): number {
   return Math.round(value / 10) * 10;
 }
 
-export function getSkillPointHoneyCost(boughtCount: number): number {
-  return Math.round(50 * Math.pow(1.42, Math.max(0, boughtCount)));
+export function getDifficultyMultipliers(
+  difficulty: DifficultyMode,
+  ngPlusLevel: number,
+): {
+  priceMult: number;
+  frostMult: number;
+  yieldMult: number;
+} {
+  const diff = GAME_CATALOG.difficulties[difficulty] ?? GAME_CATALOG.difficulties.standard;
+  const ng = Math.max(0, Math.floor(ngPlusLevel));
+  return {
+    priceMult: diff.priceMult * Math.pow(NG_PLUS_PRICE_SCALE, ng),
+    frostMult: diff.frostMult * (1 + NG_PLUS_FROST_ADD_PER_LEVEL * ng),
+    yieldMult: diff.yieldMult * Math.pow(NG_PLUS_YIELD_SCALE, ng),
+  };
 }
 
-export function getSkillPointIceCost(boughtCount: number): number {
-  return Math.round(35 * Math.pow(1.45, Math.max(0, boughtCount)));
+/**
+ * Covenant stack soft-cap helper (`GAME_DESIGN_V2.md` §1):
+ * First 50 stacks count at 100%, stacks 51..100 count at 50% (max effective = 75).
+ */
+export function getEffectiveStacks(rawStacks: number | undefined): number {
+  const clamped = Math.min(MAX_COVENANT_STACKS, Math.max(0, rawStacks ?? 0));
+  if (clamped <= COVENANT_STACK_SOFT_CAP) return clamped;
+  return COVENANT_STACK_SOFT_CAP + (clamped - COVENANT_STACK_SOFT_CAP) * 0.5;
 }
 
-export function getBeeRecruitCost(beeType: BeeType, ownedOfType: number): number {
+export function getSkillPointHoneyCost(
+  boughtCount: number,
+  investorTier3Discount = false,
+  priceMult = 1.0,
+): number {
+  const base = Math.round(50 * Math.pow(1.42, Math.max(0, boughtCount)));
+  const discounted = investorTier3Discount ? Math.max(10, Math.round(base * 0.92)) : base;
+  return Math.max(10, Math.round(discounted * priceMult));
+}
+
+export function getSkillPointIceCost(boughtCount: number, priceMult = 1.0): number {
+  const base = Math.round(35 * Math.pow(1.45, Math.max(0, boughtCount)));
+  return Math.max(5, Math.round(base * priceMult));
+}
+
+export function getBeeRecruitCost(
+  beeType: BeeType,
+  ownedOfType: number,
+  priceMult = 1.0,
+): number {
   const base = GAME_CATALOG.bees[beeType].baseCostHoney;
-  return Math.round(base * Math.pow(1.12, Math.max(0, ownedOfType)));
+  const raw = Math.round(base * Math.pow(1.12, Math.max(0, ownedOfType)));
+  return Math.max(10, Math.round(raw * priceMult));
 }
 
-export function getBeeDismissRefund(beeType: BeeType, ownedOfTypeBeforeDismiss: number): number {
-  const lastCost = getBeeRecruitCost(beeType, Math.max(0, ownedOfTypeBeforeDismiss - 1));
+export function getDraftOfferCost(
+  beeType: BeeType,
+  faction: CoreCovenantId,
+  ownedOfType: number,
+  priceMult = 1.0,
+): number {
+  const baseRecruit = getBeeRecruitCost(beeType, ownedOfType, 1.0);
+  const raw =
+    faction === 'avemujica'
+      ? Math.max(135, Math.round(baseRecruit * 1.25))
+      : Math.round(baseRecruit * 1.15);
+  return Math.max(15, Math.round(raw * priceMult));
+}
+
+export function getBeeDismissRefund(
+  beeType: BeeType,
+  ownedOfTypeBeforeDismiss: number,
+  priceMult = 1.0,
+): number {
+  const lastCost = getBeeRecruitCost(beeType, Math.max(0, ownedOfTypeBeforeDismiss - 1), priceMult);
   return Math.round(lastCost * 0.5);
 }
 
@@ -55,15 +124,75 @@ export function scaleResourceCostTo10(base: ResourceCost, mult: number): Resourc
   return out;
 }
 
-export function getHiveBuildCost(hiveType: HiveType, currentHiveCount: number): ResourceCost {
+export function scaleResourceCostRounded(base: ResourceCost, mult: number): ResourceCost {
+  const out: ResourceCost = {};
+  if (base.honey !== undefined) out.honey = Math.max(1, Math.round(base.honey * mult));
+  if (base.pollen !== undefined) out.pollen = Math.max(1, Math.round(base.pollen * mult));
+  if (base.iceHoney !== undefined) out.iceHoney = Math.max(1, Math.round(base.iceHoney * mult));
+  if (base.skillPoints !== undefined) out.skillPoints = Math.round(base.skillPoints * mult);
+  return out;
+}
+
+export function getHiveBuildCost(
+  hiveType: HiveType,
+  currentHiveCount: number,
+  priceMult = 1.0,
+): ResourceCost {
   const base = GAME_CATALOG.hives[hiveType].baseCost;
-  const mult = Math.pow(1.48, Math.max(0, currentHiveCount - 1));
+  const mult = Math.pow(1.48, Math.max(0, currentHiveCount - 1)) * priceMult;
   return scaleResourceCostTo10(base, mult);
 }
 
-export function getHiveConvertCost(hiveType: HiveType, currentHiveCount: number): ResourceCost {
-  const buildCost = getHiveBuildCost(hiveType, currentHiveCount);
+export function getHiveConvertCost(
+  hiveType: HiveType,
+  currentHiveCount: number,
+  priceMult = 1.0,
+): ResourceCost {
+  const buildCost = getHiveBuildCost(hiveType, currentHiveCount, priceMult);
   return scaleResourceCostTo10(buildCost, 0.65);
+}
+
+export function getDraftRefreshCostHoney(
+  maxFarsightTier: number,
+  maxInvestorTier: number,
+  priceMult = 1.0,
+): number {
+  const farsightDiscount =
+    maxFarsightTier >= 3 ? 0.35 : maxFarsightTier === 2 ? 0.2 : maxFarsightTier === 1 ? 0.1 : 0;
+  const investorMult = maxInvestorTier >= 2 ? 0.9 : 1.0;
+  return Math.max(
+    MIN_DRAFT_REFRESH_COST,
+    Math.round(BASE_DRAFT_REFRESH_COST * (1 - farsightDiscount) * investorMult * priceMult),
+  );
+}
+
+export function getEquipCrateCosts(
+  cratePullCount: number,
+  priceMult = 1.0,
+): Record<EquipCrateTier, ResourceCost> {
+  const scale = Math.pow(1.18, Math.min(20, Math.max(0, cratePullCount)));
+  return {
+    standard: { honey: Math.round(140 * scale * priceMult) },
+    premium: {
+      honey: Math.round(280 * scale * priceMult),
+      pollen: Math.round(45 * priceMult),
+      iceHoney: Math.round(20 * priceMult),
+    },
+  };
+}
+
+export function getKindleBonfireCost(totalHoneyPerSec: number): ResourceCost {
+  return {
+    honey: Math.max(60, Math.round(totalHoneyPerSec * 12)),
+  };
+}
+
+export function getNgPlusCost(ngPlusLevel: number): ResourceCost {
+  const ng = Math.max(0, Math.floor(ngPlusLevel));
+  return {
+    honey: Math.round(10_000 * Math.pow(3, ng)),
+    iceHoney: 500 * (ng + 1),
+  };
 }
 
 export function computeShopPricing(
@@ -72,7 +201,19 @@ export function computeShopPricing(
   skillPointsBoughtHoney: number,
   skillPointsBoughtIce: number,
   unlockedTech: ReadonlySet<TechNodeId>,
+  v2Opts?: {
+    cratePullCount?: number;
+    maxFarsightTier?: number;
+    maxInvestorTier?: number;
+    difficulty?: DifficultyMode;
+    ngPlusLevel?: number;
+    totalHoneyPerSec?: number;
+  },
 ): ShopPricing {
+  const difficulty = v2Opts?.difficulty ?? 'standard';
+  const ngPlusLevel = v2Opts?.ngPlusLevel ?? 0;
+  const { priceMult, frostMult, yieldMult } = getDifficultyMultipliers(difficulty, ngPlusLevel);
+
   const beeCounts: Record<BeeType, number> = {
     worker: 0,
     swift: 0,
@@ -86,30 +227,48 @@ export function computeShopPricing(
 
   const beeCosts = {} as Record<BeeType, number>;
   for (const bt of BEE_TYPES) {
-    beeCosts[bt] = getBeeRecruitCost(bt, beeCounts[bt]);
+    beeCosts[bt] = getBeeRecruitCost(bt, beeCounts[bt], priceMult);
   }
 
   const hiveCosts = {} as Record<HiveType, ResourceCost>;
   const convertHiveCosts = {} as Record<HiveType, ResourceCost>;
   for (const ht of HIVE_TYPES) {
-    hiveCosts[ht] = getHiveBuildCost(ht, hiveCount);
-    convertHiveCosts[ht] = getHiveConvertCost(ht, hiveCount);
+    hiveCosts[ht] = getHiveBuildCost(ht, hiveCount, priceMult);
+    convertHiveCosts[ht] = getHiveConvertCost(ht, hiveCount, priceMult);
   }
 
   const flowerCosts = {} as Record<FlowerType, ResourceCost>;
   for (const ft of FLOWER_TYPES) {
-    flowerCosts[ft] = { ...GAME_CATALOG.flowers[ft].cost };
+    flowerCosts[ft] = scaleResourceCostRounded(GAME_CATALOG.flowers[ft].cost, priceMult);
   }
 
+  const maxFarsightTier = v2Opts?.maxFarsightTier ?? 0;
+  const maxInvestorTier = v2Opts?.maxInvestorTier ?? 0;
+  const cratePullCount = v2Opts?.cratePullCount ?? 0;
+
   return {
-    skillPointHoneyCost: getSkillPointHoneyCost(skillPointsBoughtHoney),
-    skillPointIceCost: getSkillPointIceCost(skillPointsBoughtIce),
+    skillPointHoneyCost: getSkillPointHoneyCost(
+      skillPointsBoughtHoney,
+      maxInvestorTier >= 3,
+      priceMult,
+    ),
+    skillPointIceCost: getSkillPointIceCost(skillPointsBoughtIce, priceMult),
     skillPointIceUnlocked: unlockedTech.has('unlock_ice_hive'),
     beeCosts,
     hiveCosts,
     convertHiveCosts,
-    warmerCost: { ...WARMER_COST },
+    warmerCost: scaleResourceCostRounded(WARMER_COST, priceMult),
     flowerCosts,
+    draftRefreshCostHoney: getDraftRefreshCostHoney(maxFarsightTier, maxInvestorTier, priceMult),
+    draftSlotCount: unlockedTech.has('draft_expansion') ? EXPANDED_DRAFT_SLOTS : BASE_DRAFT_SLOTS,
+    equipCrateCosts: getEquipCrateCosts(cratePullCount, priceMult),
+    equipWorkshopUnlocked: unlockedTech.has('equip_workshop'),
+    aveMujicaUnlocked: unlockedTech.has('avemujica_protocol'),
+    difficultyPriceMult: priceMult,
+    difficultyFrostMult: frostMult,
+    difficultyYieldMult: yieldMult,
+    kindleBonfireCost: getKindleBonfireCost(v2Opts?.totalHoneyPerSec ?? 0),
+    ngPlusCost: getNgPlusCost(ngPlusLevel),
   };
 }
 

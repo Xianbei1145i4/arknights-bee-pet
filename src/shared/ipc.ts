@@ -27,7 +27,7 @@ export const IPC_CHANNELS = {
   PANEL_FOCUS_HIVE: 'arkbee:panel-focus-hive',
 } as const;
 
-export type PanelTabId = 'hives' | 'shop' | 'tech' | 'flowers' | 'archive';
+export type PanelTabId = 'hives' | 'shop' | 'armory' | 'tech' | 'flowers' | 'archive';
 
 export interface OpenPanelOptions {
   tab?: PanelTabId;

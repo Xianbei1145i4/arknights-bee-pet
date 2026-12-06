@@ -1,17 +1,27 @@
 /**
- * Internal visual & interaction state types for the Transparent Desktop Overlay (`src/desktop/`).
+ * Internal visual & interaction state types for the Transparent Desktop Overlay (`src/desktop/`, v2.5).
  */
 
-import type { BeeType, FlowerType, HiveType, NormalizedPos } from '../shared/types';
+import type {
+  AvatarId,
+  BeeType,
+  FlowerType,
+  HiveType,
+  NormalizedPos,
+} from '../shared/types';
 
 export type HitTarget =
+  | { kind: 'invader'; id: string; x: number; y: number }
+  | { kind: 'lostSouls'; id: string; x: number; y: number }
   | { kind: 'airdrop'; id: string; x: number; y: number }
   | { kind: 'bee'; id: string; beeType: BeeType; x: number; y: number }
+  | { kind: 'avatar'; id: 'avatar'; x: number; y: number }
+  | { kind: 'bonfire'; id: 'bonfire'; x: number; y: number }
   | { kind: 'hive'; id: string; hiveType: HiveType; x: number; y: number }
   | { kind: 'flower'; id: string; flowerType: FlowerType; x: number; y: number };
 
 export interface DragState {
-  kind: 'hive' | 'flower';
+  kind: 'hive' | 'flower' | 'avatar' | 'bonfire';
   id: string;
   startClientX: number;
   startClientY: number;
@@ -23,7 +33,7 @@ export interface DragState {
 }
 
 export interface PendingCommitPos {
-  kind: 'hive' | 'flower';
+  kind: 'hive' | 'flower' | 'avatar' | 'bonfire';
   id: string;
   pos: NormalizedPos;
   expiresAt: number;
@@ -53,7 +63,7 @@ export interface BeeVisual {
   slotJitterY: number;
   /** Wing-flap timer accumulator. */
   wingTimer: number;
-  /** Trail emission accumulator (for E1/E2 & chilled sparkles). */
+  /** Trail emission accumulator (for E1/E2, visualAura & chilled sparkles). */
   trailTimer: number;
   /** Happy bounce remaining (0..1) when petted. */
   petBounce: number;
@@ -71,10 +81,12 @@ export interface HiveVisual {
   id: string;
   /** Wobble timer (0..1) when patted or clicked. */
   patShake: number;
-  /** Beacon pulse remaining (seconds) when user clicks HUD freeze alert. */
+  /** Beacon pulse remaining (seconds) when user clicks HUD freeze/fever alert. */
   beaconPulse: number;
   /** Ambient snow/sparkle emitter timer. */
   ambientTimer: number;
+  /** Gothic note storm emitter timer when FEVER TIME is active. */
+  feverNoteTimer: number;
 }
 
 export interface FlowerVisual {
@@ -82,6 +94,36 @@ export interface FlowerVisual {
   swayPhase: number;
   pollenTimer: number;
   bounce: number;
+}
+
+export interface AvatarVisual {
+  bounce: number;
+  cheerGlow: number;
+  ambientTimer: number;
+  lastAvatarId: AvatarId;
+}
+
+export interface BonfireVisual {
+  kindleFlash: number;
+  shake: number;
+  emberTimer: number;
+}
+
+export interface InvaderVisual {
+  id: string | null;
+  x: number;
+  y: number;
+  vx: number;
+  facingRight: boolean;
+  orbitAngle: number;
+  parryRecoil: number;
+  parryFlash: number;
+  wispTimer: number;
+  initialized: boolean;
+}
+
+export interface SoulOrbVisual {
+  wispTimer: number;
 }
 
 export type ParticleKind =
@@ -92,7 +134,14 @@ export type ParticleKind =
   | 'steam'
   | 'snow'
   | 'ring'
-  | 'crosshair';
+  | 'crosshair'
+  | 'note'
+  | 'laser'
+  | 'rice'
+  | 'ripple'
+  | 'crate'
+  | 'parry-clash'
+  | 'flame';
 
 export interface Particle {
   kind: ParticleKind;
@@ -104,6 +153,9 @@ export interface Particle {
   size: number;
   color: string;
   secondaryColor?: string;
+  /** Optional target endpoint for beam particles like Radiant laser. */
+  endX?: number;
+  endY?: number;
   age: number;
   maxAge: number;
   rotation: number;
@@ -124,16 +176,26 @@ export interface FloatingText {
   isCrit: boolean;
 }
 
-export type BubbleSeverity = 'info' | 'warn' | 'alert' | 'celebrate';
+export type BubbleSeverity = 'info' | 'warn' | 'alert' | 'celebrate' | 'gothic';
 
 export interface SpeechBubble {
   id: string;
   text: string;
   severity: BubbleSeverity;
-  anchorKind: 'bee' | 'hive' | 'screen';
+  anchorKind: 'bee' | 'hive' | 'avatar' | 'bonfire' | 'screen';
   anchorId?: string;
   fallbackX: number;
   fallbackY: number;
+  age: number;
+  maxAge: number;
+}
+
+export type SoulsBannerTone = 'gold' | 'crimson' | 'dark-crimson' | 'emerald' | 'amber';
+
+export interface SoulsBanner {
+  title: string;
+  subtitle: string;
+  tone: SoulsBannerTone;
   age: number;
   maxAge: number;
 }

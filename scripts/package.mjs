@@ -2,9 +2,9 @@
  * Standalone Windows x64 Portable Packager for PRTS · 罗德岛桌面蜂群协议
  *
  * Produces:
- *   - build/app-icon.ico               (multi-size crisp pixel-art ICO rasterized from assets/sprites/app-icon.svg)
- *   - release/ArknightsBeePet-win-x64/ (zero-dependency portable Windows folder with ArknightsBeePet.exe)
- *   - release/ArknightsBeePet-win-x64.zip
+ *   - build/app-icon.ico                        (multi-size crisp pixel-art ICO rasterized from assets/sprites/app-icon.svg)
+ *   - release/ArknightsBeePet-v2.0.0-win-x64/   (zero-dependency portable Windows folder with ArknightsBeePet.exe)
+ *   - release/ArknightsBeePet-v2.0.0-win-x64.zip
  *
  * Reuses the locally installed Electron runtime (`node_modules/electron/dist`) so no redownload is required.
  */
@@ -21,7 +21,7 @@ const ROOT = path.resolve(__dirname, '..');
 const PKG = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
 
 const APP_EXE_NAME = 'ArknightsBeePet.exe';
-const RELEASE_NAME = 'ArknightsBeePet-win-x64';
+const RELEASE_NAME = `ArknightsBeePet-v${PKG.version}-win-x64`;
 const ELECTRON_DIST = path.join(ROOT, 'node_modules', 'electron', 'dist');
 const BUILD_DIR = path.join(ROOT, 'build');
 const ICO_PATH = path.join(BUILD_DIR, 'app-icon.ico');
@@ -310,30 +310,45 @@ function writePortableExtras() {
 
   // Friendly Chinese guide with UTF-8 BOM + CRLF for Windows Notepad
   const guide = [
-    '============================================================',
-    '  PRTS · 罗德岛桌面蜂群协议 (Arknights Bee Pet) — 游玩说明',
-    '============================================================',
+    '========================================================================',
+    `  PRTS · 罗德岛桌面蜂群协议 v${PKG.version} (Arknights Bee Pet) — 游玩说明`,
+    '  卫戍协议全盟约 × 装备锻造 × Ave Mujica 联动 × 传火受苦模式',
+    '========================================================================',
     '',
     '献给合霜博士：本版本为 Windows 免环境绿色版，无需安装 Node.js！',
     '',
     '【快速开始】',
     '1. 将整个文件夹解压到任意位置（切勿直接在压缩包内双击运行）。',
     '2. 双击本目录内的 ArknightsBeePet.exe 即可启动！',
-    '   - 桌面任务栏上方会出现透明桌宠层，小蜜蜂会飞舞采蜜，空白桌面自动鼠标穿透。',
-    '   - 关闭 PRTS 管理终端窗口不会退出游戏，小蜜蜂会继续留在桌面上工作。',
+    '   - 桌面任务栏上方会出现透明桌宠层，小蜜蜂与桌面形象自由交互，空白桌面自动鼠标穿透。',
+    '   - 关闭 PRTS 管理终端窗口不会退出游戏，小蜜蜂会继续留在桌面上采蜜。',
     '   - 双击右下角 Windows 系统托盘的金色小蜜蜂，或点击桌面右下角 PRTS 胶囊可随时重新打开终端。',
     '   - 彻底退出请右键系统托盘小蜜蜂 -> 「退出罗德岛蜂群协议」。',
     '',
-    '【常用桌面交互】',
-    '- 左键点击飞行蜜蜂：正常状态抚摸掉蜂蜜；寒冷/冻成冰块时可手动搓暖解冻！',
-    '- 左键单击谢拉格冰蜂巢：轻拍蜂巢为全箱蜜蜂驱寒（小心别让蜜蜂全冻死了！）。',
-    '- 双击任意桌面蜂箱：直接打开 PRTS 终端并定位到该蜂箱的 4×3 战术编队棋盘。',
-    '- 长按拖拽蜂箱或花朵：自由摆放桌面位置（可在胶囊或托盘开启「锁定桌面布局」防误触）。',
-    '- 托盘菜单可随时开启「鼠标穿透锁定」，打游戏或办公时完全零误触。',
+    '【v2.0 重磅新内容】',
+    '- 卫戍协议 7 大核心盟约（谢拉格 / 维多利亚 / 卡西米尔 / 炎 / 阿戈尔 / 拉特兰 / 颂乐人偶 Ave Mujica 2/5）',
+    '  + 13 项次级特质盟约！凑齐 5 位 Ave Mujica 人偶蜂触发 15 秒 ×2.2 震冰 FEVER 狂潮！',
+    '- 15 件装备与合成工坊（04 装备工坊）：三选一装备补给箱、2 合 1 进阶装备、4 件组合神话装',
+    '  （加速重锤 / 炎熔暖盾 / 耀光狙击镜 / 黑刀·重力钢琴键）与 3 种消耗品（含睦头人的黄瓜！）。',
+    '- 采购中心新增「卫戍干员刷牌区（3→4 选 1 抓牌 + 锁牌 + 蜂蜜刷新）」。',
+    '- 桌面蜂场主形象定制：可在 博士 / 黍（炎国农神）/ 丰川祥子 / 阿米娅 或本地自定义图片之间切换，',
+    '  支持桌面拖拽与左键互动祈福！',
+    '- 三档难度与魂系「传火受苦模式」（可在 06 档案与设置 随时切换）：',
+    '  * 摸鱼休闲 (0.85× 物价) / 卫戍标准 (1.50× 平衡物价) / 传火受苦 (2.40× 物价 + 1.30× 勇士收益)',
+    '  * 传火模式含：可拖拽传火篝火（点击添薪）、原素蜜瓶（全箱解冻 + 10s 极速）、暗灵大黄蜂入侵',
+    '    （桌面狂点弹反「铛！」赢取蜂蜜与装备，超时失落 15% 蜂蜜可 90 秒内跑尸捡魂）及 NG+ 传火周目！',
     '',
-    '【绿色便携存档】',
+    '【常用桌面交互】',
+    '- 左键点击飞行蜜蜂：正常抚摸掉蜂蜜；寒冷/冻成冰块时手动搓暖解冻！',
+    '- 左键点击桌面形象（如 黍 / 博士）：触发专属台词冒泡与祝福奖励；长按可拖拽位置。',
+    '- 左键点击传火篝火：消耗蜂蜜添薪并补满原素蜜瓶；暗灵入侵时狂点暗灵即可弹反处决！',
+    '- 左键单击谢拉格冰蜂巢：轻拍驱寒；双击任意桌面蜂箱直达 PRTS 4×3 编队棋盘。',
+    '- 长按拖拽蜂箱 / 花朵 / 形象 / 篝火自由布局；托盘菜单可一键开启「鼠标穿透锁定」。',
+    '',
+    '【绿色便携存档与 v1.0 无损继承】',
     '- 本目录内已附带 portable.flag，游戏存档会自动保存在同目录的 save\\save.json 中。',
-    '- 换电脑时拷贝整个文件夹即可带走全部蜜蜂、蜂箱与进度！',
+    '- 如果此前玩过 v1.0.0，只需把旧文件夹中的 save\\save.json 复制到本目录的 save\\ 文件夹中，',
+    '  启动后会自动无损升级至 v2.0 存档，完整保留你的全部蜂蜜、蜂箱、蜜蜂与科技进度！',
     '',
   ].join('\r\n');
 
@@ -349,7 +364,7 @@ async function patchExeResources() {
     'product-version': PKG.version,
     'version-string': {
       ProductName: '罗德岛蜂群协议 · Arknights Bee Pet',
-      FileDescription: 'PRTS 罗德岛桌面蜂群协议 — 明日方舟风 Windows 桌宠养蜂游戏',
+      FileDescription: 'PRTS 罗德岛桌面蜂群协议 v2.0 — 明日方舟卫戍协议×颂乐人偶×传火受苦桌宠',
       CompanyName: 'Rhodes Island Apiary Division',
       OriginalFilename: APP_EXE_NAME,
       InternalFilename: 'ArknightsBeePet',
@@ -419,7 +434,7 @@ async function main() {
   console.log('[package] 5/6 Stamping Swarm Bee icon & Windows metadata onto ArknightsBeePet.exe...');
   await patchExeResources();
 
-  console.log('[package] 6/6 Compressing release/ArknightsBeePet-win-x64.zip...');
+  console.log(`[package] 6/6 Compressing release/${RELEASE_NAME}.zip...`);
   createZipArchive();
 
   const stageStats = getDirStats(STAGE_DIR);
